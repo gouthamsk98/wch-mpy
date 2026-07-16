@@ -73,6 +73,9 @@
 // (mpirq) infrastructure wired up to support UART.irq().
 #define MICROPY_PY_MACHINE_UART             (1)
 #define MICROPY_PY_MACHINE_UART_INCLUDEFILE "ports/ch592/machine_uart.c"
+// Off at ROM_LEVEL_MINIMUM, but required so a non-blocking uart.read() with
+// no data returns None (upstream semantics) instead of raising OSError(EAGAIN).
+#define MICROPY_STREAMS_NON_BLOCK           (1)
 
 // machine.PWM on the PWMX block (8 fixed channels, CH_PWM4..CH_PWM11 --
 // pins.c's pwm_ch column). MICROPY_PY_MACHINE_PWM_DUTY (the legacy
