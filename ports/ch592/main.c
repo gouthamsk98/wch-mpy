@@ -32,6 +32,19 @@ int main(void) {
         pyexec_friendly_repl();
         usb_cdc_set_mp_ready(false); // VM state is about to become invalid
         mp_deinit();
+        #if MICROPY_PY_MACHINE_UART
+        // Disable every live UART's IRQ and drop machine_uart.c's
+        // ch592_uart_table references *before* the next gc_init() reuses
+        // heap[] -- otherwise a stale table entry (or a still-firing IRQ)
+        // would read/write through a pointer into memory the fresh GC
+        // arena is about to hand out to something else. Must run after
+        // mp_deinit() (which just calls MICROPY_PORT_DEINIT_FUNC, unused
+        // here) and before the loop's next gc_init(); see
+        // ports/samd/main.c's sercom_deinit_all() / ports/rp2/main.c's
+        // machine_uart_deinit_all() for the same pattern.
+        extern void machine_uart_deinit_all(void);
+        machine_uart_deinit_all();
+        #endif
         mp_hal_stdout_tx_strn("MPY: soft reboot\r\n", 18);
     }
 }

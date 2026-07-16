@@ -46,7 +46,10 @@ SRC_C = \
 	$(WCH)/StdPeriphDriver/CH59x_clk.c \
 	$(WCH)/StdPeriphDriver/CH59x_gpio.c \
 	$(WCH)/StdPeriphDriver/CH59x_pwr.c \
+	$(WCH)/StdPeriphDriver/CH59x_uart0.c \
 	$(WCH)/StdPeriphDriver/CH59x_uart1.c \
+	$(WCH)/StdPeriphDriver/CH59x_uart2.c \
+	$(WCH)/StdPeriphDriver/CH59x_uart3.c \
 	$(WCH)/StdPeriphDriver/CH59x_usbdev.c \
 	$(WCH)/RVMSIS/core_riscv.c \
 	shared/readline/readline.c \
@@ -63,7 +66,13 @@ SRC_QSTR += shared/readline/readline.c shared/runtime/pyexec.c
 # shared/ files above. modmachine.c is deliberately NOT listed here: it's an
 # INCLUDEFILE (like modtime.c), inlined into extmod/modmachine.c by the
 # preprocessor, so its qstr usage is already captured when extmod.mk adds
-# extmod/modmachine.c to SRC_QSTR.
+# extmod/modmachine.c to SRC_QSTR. machine_uart.c (task-4-brief.md said to
+# add it to SRC_QSTR, but that's wrong for the same reason as modmachine.c:
+# it's MICROPY_PY_MACHINE_UART_INCLUDEFILE, inlined into
+# extmod/machine_uart.c, which extmod.mk already adds to SRC_QSTR) is
+# likewise deliberately NOT listed here -- confirmed root_pointers.h picks
+# up its MP_REGISTER_ROOT_POINTER() and qstr.i.last picks up its MP_QSTR_*
+# usage without any Makefile change.
 SRC_QSTR += pins.c machine_pin.c
 
 SRC_S = $(WCH)/Startup/startup_CH592.S

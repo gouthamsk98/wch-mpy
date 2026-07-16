@@ -41,10 +41,10 @@
 #define MICROPY_PY_TIME                   (1)
 #define MICROPY_PY_TIME_INCLUDEFILE       "ports/ch592/modtime.c"
 
-// machine module: Pin + skeleton (Task 3 of the CH592 Phase 1 plan). ADC,
-// PWM, UART, etc. are follow-up tasks -- only Pin (and, for free, Signal via
-// extmod's default MICROPY_PY_MACHINE_SIGNAL=MICROPY_PY_MACHINE) is wired up
-// here. See ports/ch592/modmachine.c and ports/ch592/machine_pin.c.
+// machine module: Pin (Task 3) + UART (Task 4) of the CH592 Phase 1 plan.
+// ADC, PWM, etc. are follow-up tasks -- Pin, UART (and, for free, Signal via
+// extmod's default MICROPY_PY_MACHINE_SIGNAL=MICROPY_PY_MACHINE) are wired
+// up here. See ports/ch592/modmachine.c, machine_pin.c, machine_uart.c.
 #define MICROPY_PY_MACHINE                 (1)
 #define MICROPY_PY_MACHINE_INCLUDEFILE     "ports/ch592/modmachine.c"
 #define MICROPY_PY_MACHINE_PIN_MAKE_NEW    mp_pin_make_new
@@ -53,6 +53,14 @@
 // deepsleep() vs. unique_id() -- they're one guard (MICROPY_PY_MACHINE_
 // BARE_METAL_FUNCS). See modmachine.c for the lightsleep/deepsleep stand-ins.
 #define MICROPY_PY_MACHINE_BARE_METAL_FUNCS (1)
+
+// machine.UART for UART0/2/3 (UART1 is the console -- see machine_uart.c).
+// _SENDBREAK / _READCHAR_WRITECHAR / _IRQ are left at their upstream
+// defaults of 0 (py/mpconfig.h): task-4-brief.md asked to keep the
+// protocol-function contract minimal, and this port has no IRQ-callback
+// (mpirq) infrastructure wired up to support UART.irq().
+#define MICROPY_PY_MACHINE_UART             (1)
+#define MICROPY_PY_MACHINE_UART_INCLUDEFILE "ports/ch592/machine_uart.c"
 
 // type definitions for the specific machine
 
