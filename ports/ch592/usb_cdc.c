@@ -996,18 +996,39 @@ void InitUSBDevice(void)
 * Function Name  : usb_send_data
 * Description    : �������ݴ���
 *******************************************************************************/
-UINT8 usb_send_data(UINT8 *p_send_dat, UINT16 send_len)
+UINT8 usb_send_data(const UINT8 *p_send_dat, UINT16 send_len)
 {
   /* ֱ�ӷ������� */
   memcpy(&Ep1Buffer[MAX_PACKET_SIZE], p_send_dat, send_len);
 
-  Ep1DataINFlag = 0;
+  Ep1DataINFlag = 0; // busy: previous copy now in flight on EP1 IN
   R8_UEP1_T_LEN = (UINT8)send_len;
   PFIC_DisableIRQ(USB_IRQn);
   R8_UEP1_CTRL = R8_UEP1_CTRL & 0xfc; // IN_ACK
   PFIC_EnableIRQ(USB_IRQn);
 
   return send_len;
+}
+
+// EP1 IN completion is only observed once usb_cdc_task() drains the queued
+// UIS_TOKEN_IN|1 event (it sets Ep1DataINFlag = 1 there); the fast ISR only
+// re-arms the hardware toggle/NAK bits, it doesn't touch the flag. So wait
+// for "free" here by repeatedly draining the task instead of just spinning.
+// Bounded to ~50 ms per chunk (1000 * 50us) so a host that enumerated but
+// stopped reading (e.g. terminal closed without dropping DTR) can't hang
+// the REPL forever; same graceful-drop philosophy as the !terminal_connected
+// early-out below.
+#define EP1_IN_WAIT_ITERS 1000
+static bool usb_ep1_in_wait_ready(void)
+{
+  for (int iters = 0; iters < EP1_IN_WAIT_ITERS; iters++) {
+    if (Ep1DataINFlag) { // free: previous EP1 IN transfer completed
+      return true;
+    }
+    usb_cdc_task();
+    mDelayuS(50);
+  }
+  return false;
 }
 
 size_t usb_cdc_write(const char *buf, size_t len)
@@ -1022,7 +1043,10 @@ size_t usb_cdc_write(const char *buf, size_t len)
     if (!terminal_connected) {
         return total - len;
     }
-    l = usb_send_data((UINT8 *)buf, l);
+    if (!usb_ep1_in_wait_ready()) {
+        return total - len; // host stopped reading EP1 IN; drop the rest
+    }
+    l = usb_send_data((const UINT8 *)buf, l);
     buf += l;
     len -= l;
   }
