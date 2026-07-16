@@ -34,19 +34,16 @@
 #define MICROPY_PY_SYS_PATH               (0)
 #define MICROPY_PY_SYS_ARGV               (0)
 
-// Frozen boot.py (Task 7). Needed so `import` can reach frozen modules --
-// with this off (the MICROPY_CONFIG_ROM_LEVEL_MINIMUM default), do_import
-// only resolves built-in modules (py/builtinimport.c's
-// mp_builtin___import___default), and frozen-module lookup in do_import is
-// itself compiled out under `#if MICROPY_ENABLE_EXTERNAL_IMPORT` (see
-// py/builtinimport.c:200,753). boot.py itself runs via
-// pyexec_frozen_module(), which calls mp_find_frozen_module() directly and
-// doesn't go through do_import, so this isn't strictly required just to
-// execute boot.py -- it's here per the phase-1 plan so frozen modules are
-// importable by name from boot.py/the REPL, not only executable as "main".
-// This port has no VFS (MICROPY_VFS is 0, its default), so mp_import_stat()
-// is now a port-provided function (py/builtin.h's `#else` branch) --
-// stubbed in main.c the same way ports/minimal/main.c does.
+// Frozen boot.py (Task 7). Required by the import machinery when frozen-module
+// support is compiled in. Note: frozen modules are NOT importable by name from
+// the REPL while MICROPY_PY_SYS_PATH is 0 (no .frozen search prefix constructed
+// by the import machinery in py/builtinimport.c:stat_top_level). boot.py itself
+// executes via pyexec_frozen_module(), which calls mp_find_frozen_module()
+// directly and bypasses do_import entirely. Enable MICROPY_PY_SYS_PATH if
+// by-name frozen-module imports are wanted later. This port has no VFS
+// (MICROPY_VFS is 0, its default), so mp_import_stat() is a port-provided
+// function (py/builtin.h's `#else` branch) -- stubbed in main.c the same way
+// ports/minimal/main.c does.
 #define MICROPY_ENABLE_EXTERNAL_IMPORT     (1)
 
 // time module: SysTick-driven ticks/sleep only, no RTC on this board, so

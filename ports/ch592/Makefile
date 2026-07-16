@@ -25,6 +25,8 @@ FROZEN_MANIFEST ?= manifest.py
 # itself. This also makes the `ifeq ($(MPY_LIB_DIR),$(MPY_LIB_SUBMODULE_DIR))`
 # check in mkrules.mk false, so it correctly does not add
 # lib/micropython-lib to GIT_SUBMODULES (we don't need it).
+# WARNING: this port's manifest must never use require() without first
+# initializing the real micropython-lib submodule and pointing MPY_LIB_DIR at it.
 MPY_LIB_DIR := $(TOP)
 
 include $(TOP)/py/py.mk
