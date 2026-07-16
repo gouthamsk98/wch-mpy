@@ -552,13 +552,15 @@ static bool mp_machine_uart_txdone(machine_uart_obj_t *self) {
 // Used by both write() (per-byte deadline floor, finding #4) and
 // MP_STREAM_FLUSH (baudrate-derived cap, finding #7) so a slow baudrate
 // can't make either time out mid-transfer while the FIFO is still
-// genuinely draining. Deliberately the plain `(bits*1000)/baud` the
-// final-review brief specifies (not a ceiling division) -- the 1 ms floor
-// below covers the rounding-down slack at all supported bauds.
+// genuinely draining. Ceiling division plus a +2 ms tick-quantization
+// margin: a 1 ms-granularity tick can elapse in arbitrarily little real
+// time, so a bare floor(frame_ms) (or even a 1 ms floor) can trip the
+// deadline while the FIFO is still draining on schedule. With the +2, a
+// deadline trip requires more than frame_ceil+1 ms of genuine stall,
+// which a draining FIFO can never produce (re-review of finding #4).
 static uint32_t uart_frame_time_ms(machine_uart_obj_t *self) {
     uint32_t bits_per_frame = 1 + self->bits + (self->parity != 0 ? 1 : 0) + (self->stop ? 2 : 1);
-    uint32_t ms = (bits_per_frame * 1000) / self->baudrate;
-    return ms < 1 ? 1 : ms;
+    return (bits_per_frame * 1000 + self->baudrate - 1) / self->baudrate + 2;
 }
 
 static mp_uint_t mp_machine_uart_read(mp_obj_t self_in, void *buf_in, mp_uint_t size, int *errcode) {
