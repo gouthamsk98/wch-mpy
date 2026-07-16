@@ -19,6 +19,7 @@ int main(void) {
     GPIOA_ModeCfg(GPIO_Pin_9, GPIO_ModeOut_PP_5mA);
     GPIOA_ModeCfg(GPIO_Pin_8, GPIO_ModeIN_PU);
     UART1_DefInit();
+    systick_init(); // ms time base for mp_hal_ticks_ms/us and delays
     usb_cdc_init(); // enumerate once; survives REPL soft reset
 
     mp_stack_ctrl_init();

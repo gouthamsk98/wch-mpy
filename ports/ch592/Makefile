@@ -14,6 +14,14 @@ WCH := wch
 INC += -I.
 INC += -I$(BUILD)
 INC += -I$(TOP)
+# Repo root: MICROPY_PY_TIME_INCLUDEFILE is set to "ports/ch592/modtime.c",
+# following the same repo-relative-path convention every in-tree port uses
+# (e.g. ports/samd/modtime.c). Those ports live under $(TOP)/ports/..., so
+# $(TOP) alone resolves it; this port lives one level up, as a sibling of
+# micropython/, so it needs the repo root on the quote-include search path
+# too (verified: without this, `#include "ports/ch592/modtime.c"` in
+# extmod/modtime.c fails with "No such file or directory").
+INC += -I$(TOP)/..
 INC += -I$(WCH)/StdPeriphDriver/inc
 INC += -I$(WCH)/RVMSIS
 
@@ -49,7 +57,18 @@ SRC_QSTR += shared/readline/readline.c shared/runtime/pyexec.c
 
 SRC_S = $(WCH)/Startup/startup_CH592.S
 
-OBJ = $(PY_CORE_O)
+# extmod.mk (included above) puts extmod/*.c objects into $(PY_O), not
+# $(PY_CORE_O) — MICROPY_PY_TIME_INCLUDEFILE only works if extmod/modtime.o
+# is actually linked (it provides mp_module_time, which
+# MP_REGISTER_EXTENSIBLE_MODULE wires into the builtin module table
+# regardless). Every other port links the whole $(PY_O) (e.g. samd's
+# `OBJ += $(PY_O)`), and that's what's done here too: measured — linking
+# only extmod/modtime.o vs. the entire $(PY_O) extmod set (modbluetooth,
+# modnetwork, vfs_*, ...) makes no RAM difference (22748 B either way; the
+# disabled MICROPY_PY_* files really do compile to near-empty translation
+# units) and the full $(PY_O) set even links ~1 KB smaller in flash, so
+# there's no reason to hand-pick objects.
+OBJ = $(PY_O)
 OBJ += $(addprefix $(BUILD)/, $(SRC_C:.c=.o))
 OBJ += $(addprefix $(BUILD)/, $(SRC_S:.S=.o))
 

@@ -28,6 +28,13 @@
 #define MICROPY_PY_SYS_PATH               (0)
 #define MICROPY_PY_SYS_ARGV               (0)
 
+// time module: SysTick-driven ticks/sleep only, no RTC on this board, so
+// MICROPY_PY_TIME_GMTIME_LOCALTIME_MKTIME and MICROPY_PY_TIME_TIME_TIME_NS
+// are left at their upstream defaults (0, see py/mpconfig.h) rather than
+// enabled here.
+#define MICROPY_PY_TIME                   (1)
+#define MICROPY_PY_TIME_INCLUDEFILE       "ports/ch592/modtime.c"
+
 // type definitions for the specific machine
 
 typedef long mp_off_t;
