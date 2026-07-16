@@ -1,5 +1,7 @@
 # Poki is its own git repo; kept as untracked reference material
-resources/Poki/
+resources/
 
 # build outputs
 ports/ch592/build/
+.superpowers/
+tools/
