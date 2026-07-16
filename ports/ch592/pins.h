@@ -27,6 +27,10 @@
 #define PIN_NO_PWM (0xFF)
 
 typedef struct _machine_pin_obj_t {
+    mp_obj_base_t base; // MUST be first: mp_obj_get_type() reads the first
+                        // word of every mp_obj as its type pointer. Omitting
+                        // this made instance dispatch (repr, .value, .init)
+                        // jump through the qstr below — hardfault.
     qstr name;
     uint8_t port;   // PIN_PORT_A or PIN_PORT_B
     uint32_t mask;  // GPIO_Pin_x bitmask (CH59x_gpio.h) for GPIOx_ModeCfg/SetBits/ResetBits/ReadPortPin

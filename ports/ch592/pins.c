@@ -56,8 +56,8 @@
 #include "extmod/modmachine.h"
 #include "pins.h"
 
-#define PA(n, adc, pwm) { MP_QSTR_A##n, PIN_PORT_A, GPIO_Pin_##n, (adc), (pwm) }
-#define PB(n, adc, pwm) { MP_QSTR_B##n, PIN_PORT_B, GPIO_Pin_##n, (adc), (pwm) }
+#define PA(n, adc, pwm) { { &machine_pin_type }, MP_QSTR_A##n, PIN_PORT_A, GPIO_Pin_##n, (adc), (pwm) }
+#define PB(n, adc, pwm) { { &machine_pin_type }, MP_QSTR_B##n, PIN_PORT_B, GPIO_Pin_##n, (adc), (pwm) }
 
 const machine_pin_obj_t machine_pin_obj[MACHINE_PIN_OBJ_LEN] = {
     // --- GPIOA: PA0-PA15 ---
