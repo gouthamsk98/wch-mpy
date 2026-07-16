@@ -159,7 +159,7 @@ typedef struct _machine_uart_obj_t {
     volatile uint16_t rx_tail;
 } machine_uart_obj_t;
 
-static const char *uart_parity_name[] = { "None", "odd", "even" };
+static const char *const uart_parity_name[] = { "None", "odd", "even" };
 
 // --- Idle hook (Ctrl-C + USB CDC servicing during blocking waits) ------
 // MICROPY_EVENT_POLL_HOOK doesn't exist in this MicroPython version/tree
