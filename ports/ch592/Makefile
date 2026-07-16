@@ -45,6 +45,7 @@ SRC_C = \
 	$(WCH)/StdPeriphDriver/CH59x_sys.c \
 	$(WCH)/StdPeriphDriver/CH59x_clk.c \
 	$(WCH)/StdPeriphDriver/CH59x_gpio.c \
+	$(WCH)/StdPeriphDriver/CH59x_pwm.c \
 	$(WCH)/StdPeriphDriver/CH59x_pwr.c \
 	$(WCH)/StdPeriphDriver/CH59x_uart0.c \
 	$(WCH)/StdPeriphDriver/CH59x_uart1.c \

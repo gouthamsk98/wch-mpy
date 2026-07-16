@@ -45,6 +45,19 @@ int main(void) {
         extern void machine_uart_deinit_all(void);
         machine_uart_deinit_all();
         #endif
+        #if MICROPY_PY_MACHINE_PWM
+        // Same ordering intent as machine_uart_deinit_all() above: turn off
+        // every PWMX channel and clear the block-global freq/mask state
+        // before the next gc_init() -- otherwise a channel driving a pin at
+        // the previous session's frequency/duty would keep doing so forever
+        // (the PWMX registers are not touched by a soft reset), and the
+        // fresh REPL's pwm_active_mask/pwm_block_freq statics would still
+        // (correctly, since they're plain static, not GC state) reflect the
+        // old session, so this only needs a hardware+state reset, not a
+        // GC-root table like UART's. See machine_pwm.c.
+        extern void machine_pwm_deinit_all(void);
+        machine_pwm_deinit_all();
+        #endif
         mp_hal_stdout_tx_strn("MPY: soft reboot\r\n", 18);
     }
 }

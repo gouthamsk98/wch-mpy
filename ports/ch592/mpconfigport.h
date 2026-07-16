@@ -62,6 +62,13 @@
 #define MICROPY_PY_MACHINE_UART             (1)
 #define MICROPY_PY_MACHINE_UART_INCLUDEFILE "ports/ch592/machine_uart.c"
 
+// machine.PWM on the PWMX block (8 fixed channels, CH_PWM4..CH_PWM11 --
+// pins.c's pwm_ch column). MICROPY_PY_MACHINE_PWM_DUTY (the legacy
+// 0-1023-ish duty() method) is deliberately left undefined/disabled: only
+// duty_u16/duty_ns are implemented, per task-5-brief.md.
+#define MICROPY_PY_MACHINE_PWM              (1)
+#define MICROPY_PY_MACHINE_PWM_INCLUDEFILE  "ports/ch592/machine_pwm.c"
+
 // type definitions for the specific machine
 
 typedef long mp_off_t;
