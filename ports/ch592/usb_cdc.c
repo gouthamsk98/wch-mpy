@@ -606,6 +606,7 @@ void usb_cdc_task(void) /* USB�жϷ������ (Poki: USB_IRQProcessHan
               {
                 /* ��·״̬ */
                 terminal_ctrl = Ep0Buffer[2];
+                terminal_connected = terminal_ctrl;
                 len = 0;
                 break;
               }
@@ -865,6 +866,7 @@ void usb_cdc_task(void) /* USB�жϷ������ (Poki: USB_IRQProcessHan
     // usb_ep1_in_wait_ready() then burns its full ~50 ms timeout on every
     // subsequent usb_cdc_write() call.
     Ep1DataINFlag = 1;
+    terminal_connected = false;
 
     R8_USB_INT_FG = RB_UIF_BUS_RST; // ���жϱ�־
   }
@@ -879,6 +881,8 @@ void usb_cdc_task(void) /* USB�жϷ������ (Poki: USB_IRQProcessHan
 
       Ep1DataOUTFlag = 0;
       Ep4DataOUTFlag = 0;
+
+      terminal_connected = false;
     }
     else // ����
     {
