@@ -23,9 +23,16 @@
 static uint8_t rx_ring[CDC_RX_RING];
 static volatile uint16_t rx_w, rx_r;
 
+// See usb_cdc.h: gates mp_sched_keyboard_interrupt() until mp_init() has run.
+static volatile bool mp_ready = false;
+
+void usb_cdc_set_mp_ready(bool ready) {
+    mp_ready = ready;
+}
+
 static void usb_cdc_rx_intake(const uint8_t *buf, size_t len) {
     for (size_t i = 0; i < len; i++) {
-        if (buf[i] == mp_interrupt_char) {
+        if (mp_ready && buf[i] == mp_interrupt_char) {
             mp_sched_keyboard_interrupt();
             continue;
         }
@@ -852,6 +859,12 @@ void usb_cdc_task(void) /* USB�жϷ������ (Poki: USB_IRQProcessHan
 
     R8_USB_DEV_AD = 0x00;
     devinf.UsbAddress = 0;
+
+    // Without this, an IN transfer in flight at the moment of the reset
+    // never completes (the endpoint state that would set it is gone), and
+    // usb_ep1_in_wait_ready() then burns its full ~50 ms timeout on every
+    // subsequent usb_cdc_write() call.
+    Ep1DataINFlag = 1;
 
     R8_USB_INT_FG = RB_UIF_BUS_RST; // ���жϱ�־
   }

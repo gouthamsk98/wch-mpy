@@ -7,6 +7,7 @@
 #include "shared/runtime/gchelper.h"
 #include "shared/runtime/pyexec.h"
 #include "CH59x_common.h"
+#include "usb_cdc.h"
 
 static char heap[16 * 1024];
 
@@ -18,6 +19,7 @@ int main(void) {
     GPIOA_ModeCfg(GPIO_Pin_9, GPIO_ModeOut_PP_5mA);
     GPIOA_ModeCfg(GPIO_Pin_8, GPIO_ModeIN_PU);
     UART1_DefInit();
+    usb_cdc_init(); // enumerate once; survives REPL soft reset
 
     mp_stack_ctrl_init();
     mp_stack_set_limit(3 * 1024); // 4 KB stack minus safety margin
@@ -25,7 +27,9 @@ int main(void) {
     for (;;) {
         gc_init(heap, heap + sizeof(heap));
         mp_init();
+        usb_cdc_set_mp_ready(true); // now safe to service Ctrl-C via USB CDC
         pyexec_friendly_repl();
+        usb_cdc_set_mp_ready(false); // VM state is about to become invalid
         mp_deinit();
         mp_hal_stdout_tx_strn("MPY: soft reboot\r\n", 18);
     }
