@@ -9,7 +9,7 @@
 #include "CH59x_common.h"
 #include "usb_cdc.h"
 
-static char heap[16 * 1024];
+static char heap[14 * 1024];
 
 int main(void) {
     SetSysClock(CLK_SOURCE_PLL_60MHz);

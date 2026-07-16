@@ -145,6 +145,7 @@ DevInfo_Parm devinf;
 UINT8 SetupReqCode, SetupLen;
 
 /* �˵�Ӳ�������������Ļ����� */
+// NOTE: R8_UEP4_1_MOD enables EP4 TX whose DMA window is Ep0Buffer+64. EP4 IN must never be armed while this buffer is 64 B — resize to 2*MAX_PACKET_SIZE first.
 __attribute__((aligned(4))) UINT8 Ep0Buffer[MAX_PACKET_SIZE]; // �˵�0 �շ�����
 
 // EP1 is used for both directions (OUT at offset 0, IN at offset 64) since
@@ -193,7 +194,7 @@ UINT8 Ep1DataOUTLen = 0;
 __attribute__((aligned(4))) UINT8 Ep1OUTDataBuf[MAX_PACKET_SIZE];
 
 /* ����USB�жϵ�״̬ ->�ĳɼ���Ĳ�����ʽ */
-#define USB_IRQ_FLAG_NUM 4
+#define USB_IRQ_FLAG_NUM 8
 
 UINT8 usb_irq_w_idx = 0;
 UINT8 usb_irq_r_idx = 0;
@@ -203,7 +204,8 @@ volatile UINT8 usb_irq_pid[USB_IRQ_FLAG_NUM];
 volatile UINT8 usb_irq_flag[USB_IRQ_FLAG_NUM];
 
 /* �˵�0ö���ϴ�֡���� */
-UINT8 ep0_send_buf[256];
+// Largest payload ever staged is the 67-byte CDC configuration descriptor; 128 leaves headroom for string descriptors.
+UINT8 ep0_send_buf[128];
 
 /**********************************************************/
 UINT8 DevConfig;
