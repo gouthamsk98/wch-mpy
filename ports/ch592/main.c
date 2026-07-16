@@ -1,3 +1,4 @@
+#include "py/builtin.h"
 #include "py/compile.h"
 #include "py/gc.h"
 #include "py/mperrno.h"
@@ -29,6 +30,11 @@ int main(void) {
         gc_init(heap, heap + sizeof(heap));
         mp_init();
         usb_cdc_set_mp_ready(true); // now safe to service Ctrl-C via USB CDC
+        // Frozen boot.py: runs once per (soft-)reset, before the REPL. Errors
+        // print (pyexec_frozen_module prints the traceback via
+        // MICROPY_ERROR_PRINTER) but don't raise out to here, so a broken
+        // boot.py still falls through to pyexec_friendly_repl() below.
+        pyexec_frozen_module("boot.py", false);
         pyexec_friendly_repl();
         usb_cdc_set_mp_ready(false); // VM state is about to become invalid
         mp_deinit();
@@ -70,6 +76,17 @@ void gc_collect(void) {
 
 mp_lexer_t *mp_lexer_new_from_file(qstr filename) {
     mp_raise_OSError(MP_ENOENT);
+}
+
+// No VFS/filesystem on this port (MICROPY_VFS is 0): with
+// MICROPY_ENABLE_EXTERNAL_IMPORT now on (Task 7, for frozen-module import),
+// py/builtin.h requires the port to supply mp_import_stat() itself instead
+// of delegating to mp_vfs_import_stat(). Frozen modules are matched before
+// this is ever consulted (py/builtinimport.c's stat_path() tries the
+// .frozen/ prefix first), so this only needs to say "nothing here" for
+// everything else -- same stub as ports/minimal/main.c.
+mp_import_stat_t mp_import_stat(const char *path) {
+    return MP_IMPORT_STAT_NO_EXIST;
 }
 
 void nlr_jump_fail(void *val) {

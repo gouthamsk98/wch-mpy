@@ -4,6 +4,29 @@ include $(MPTOP)/py/mkenv.mk
 
 QSTR_DEFS = qstrdefsport.h
 
+# Frozen boot.py (Task 7). Must be set before py.mk is included: py.mk (not
+# mkrules.mk) is what adds $(BUILD)/frozen_content.o to $(PY_O) when
+# FROZEN_MANIFEST is non-empty, and this port's OBJ is built from $(PY_O)
+# further down -- if FROZEN_MANIFEST were set after py.mk's include, the
+# frozen_content.o rule (defined later, in mkrules.mk) would still exist,
+# but it would never get linked in. Same placement samd/minimal use.
+FROZEN_MANIFEST ?= manifest.py
+
+# mkrules.mk's frozen_content.c recipe unconditionally does
+# `test -e "$(MPY_LIB_DIR)/README.md"` (see py/mkrules.mk:230) before running
+# makemanifest.py -- even though this port's manifest.py only freezes
+# $(PORT_DIR)/modules and never references $(MPY_LIB_DIR). mkenv.mk defaults
+# MPY_LIB_DIR to $(TOP)/lib/micropython-lib, which in this checkout is an
+# uninitialized git submodule (no README.md), so the recipe fails with
+# "Error: micropython-lib submodule is not initialized" before it ever gets
+# to the part we actually use. Repointing MPY_LIB_DIR at $(TOP) (the
+# micropython checkout root, which does have a README.md) satisfies that
+# guard without requiring the submodule and without touching micropython/
+# itself. This also makes the `ifeq ($(MPY_LIB_DIR),$(MPY_LIB_SUBMODULE_DIR))`
+# check in mkrules.mk false, so it correctly does not add
+# lib/micropython-lib to GIT_SUBMODULES (we don't need it).
+MPY_LIB_DIR := $(TOP)
+
 include $(TOP)/py/py.mk
 include $(TOP)/extmod/extmod.mk
 
