@@ -19,7 +19,7 @@ Rejected alternatives:
 
 ```
 wch-mpy/
-├── micropython/              # git submodule, pinned to a recent release tag
+├── micropython/              # git submodule, pinned to the latest stable release tag at implementation time
 ├── ports/ch592/              # the port (out-of-tree, MPTOP → ../../micropython)
 │   ├── Makefile
 │   ├── mpconfigport.h
