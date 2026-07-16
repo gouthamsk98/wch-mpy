@@ -34,7 +34,9 @@ int main(void) {
         // print (pyexec_frozen_module prints the traceback via
         // MICROPY_ERROR_PRINTER) but don't raise out to here, so a broken
         // boot.py still falls through to pyexec_friendly_repl() below.
-        pyexec_frozen_module("boot.py", false);
+        // Ctrl-C is allowed (true): boot.py is user code, and a frozen
+        // infinite loop must not brick the REPL on every boot.
+        pyexec_frozen_module("boot.py", true);
         pyexec_friendly_repl();
         usb_cdc_set_mp_ready(false); // VM state is about to become invalid
         mp_deinit();
