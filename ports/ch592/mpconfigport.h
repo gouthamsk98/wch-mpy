@@ -22,9 +22,15 @@
 // Use the minimum headroom in the chunk allocator for parse nodes.
 #define MICROPY_ALLOC_PARSE_CHUNK_INIT    (16)
 
-// Disable all optional sys module features.
+// Disable most optional sys module features.
+//
+// MICROPY_PY_SYS_EXIT is the one exception: extmod/modmachine.c hard-requires
+// it (#error MICROPY_PY_MACHINE requires MICROPY_PY_SYS_EXIT) because
+// machine.soft_reset is wired directly to mp_sys_exit_obj. Re-enabled here
+// solely to unblock MICROPY_PY_MACHINE; it costs one extra qstr/exception
+// binding (SystemExit already exists as a built-in exception regardless).
 #define MICROPY_PY_SYS_MODULES            (0)
-#define MICROPY_PY_SYS_EXIT               (0)
+#define MICROPY_PY_SYS_EXIT               (1)
 #define MICROPY_PY_SYS_PATH               (0)
 #define MICROPY_PY_SYS_ARGV               (0)
 
@@ -34,6 +40,19 @@
 // enabled here.
 #define MICROPY_PY_TIME                   (1)
 #define MICROPY_PY_TIME_INCLUDEFILE       "ports/ch592/modtime.c"
+
+// machine module: Pin + skeleton (Task 3 of the CH592 Phase 1 plan). ADC,
+// PWM, UART, etc. are follow-up tasks -- only Pin (and, for free, Signal via
+// extmod's default MICROPY_PY_MACHINE_SIGNAL=MICROPY_PY_MACHINE) is wired up
+// here. See ports/ch592/modmachine.c and ports/ch592/machine_pin.c.
+#define MICROPY_PY_MACHINE                 (1)
+#define MICROPY_PY_MACHINE_INCLUDEFILE     "ports/ch592/modmachine.c"
+#define MICROPY_PY_MACHINE_PIN_MAKE_NEW    mp_pin_make_new
+#define MICROPY_PY_MACHINE_RESET           (1)
+// extmod/modmachine.c has no separate opt-out for freq()/lightsleep()/
+// deepsleep() vs. unique_id() -- they're one guard (MICROPY_PY_MACHINE_
+// BARE_METAL_FUNCS). See modmachine.c for the lightsleep/deepsleep stand-ins.
+#define MICROPY_PY_MACHINE_BARE_METAL_FUNCS (1)
 
 // type definitions for the specific machine
 

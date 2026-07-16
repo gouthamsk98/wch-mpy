@@ -39,6 +39,8 @@ LIBS += -L$(WCH)/StdPeriphDriver -lISP592
 SRC_C = \
 	main.c \
 	mphalport.c \
+	pins.c \
+	machine_pin.c \
 	usb_cdc.c \
 	$(WCH)/StdPeriphDriver/CH59x_sys.c \
 	$(WCH)/StdPeriphDriver/CH59x_clk.c \
@@ -54,6 +56,15 @@ SRC_C = \
 	shared/runtime/stdout_helpers.c
 
 SRC_QSTR += shared/readline/readline.c shared/runtime/pyexec.c
+# pins.c/machine_pin.c are compiled via SRC_C above but, unlike samd's
+# Makefile (`SRC_QSTR += $(SRC_C) ...`), this port's SRC_C isn't blanket
+# -added to SRC_QSTR, so files that reference MP_QSTR_* (pin names, Pin
+# method/constant names) need to be listed explicitly, same as the two
+# shared/ files above. modmachine.c is deliberately NOT listed here: it's an
+# INCLUDEFILE (like modtime.c), inlined into extmod/modmachine.c by the
+# preprocessor, so its qstr usage is already captured when extmod.mk adds
+# extmod/modmachine.c to SRC_QSTR.
+SRC_QSTR += pins.c machine_pin.c
 
 SRC_S = $(WCH)/Startup/startup_CH592.S
 
