@@ -13,12 +13,15 @@
 static char heap[14 * 1024];
 
 // Crash black box (.noinit: survives SYS_ResetExecute, not power-off).
-// [0]=magic, [1]=mepc/val, [2]=mcause, [3]=mtval. Read from the REPL with
+// [0]=magic, [1]=mepc/val, [2]=mcause, [3]=mtval, [4]=ra, [5]=sp,
+// [6..15]=top 10 stack words at fault. Read from the REPL with
 // machine.mem32; a fault auto-resets the board instead of spinning with USB
-// dead. Cleared only by power cycle or manual write.
+// dead. Cleared only by power cycle or manual write. If ra == mepc the wild
+// jump was a corrupted return (stack smash); if ra is a valid code address,
+// ra-4 is the call site that jumped through a bad pointer.
 #define CRASH_MAGIC_HARDFAULT 0xDEADFA11u
 #define CRASH_MAGIC_NLRFAIL   0xDEADFA22u
-__attribute__((section(".noinit"))) volatile uint32_t crash_box[4];
+volatile uint32_t crash_box[16] __attribute__((section(".noinit"), used));
 
 int main(void) {
     SetSysClock(CLK_SOURCE_PLL_60MHz);
@@ -123,9 +126,32 @@ void nlr_jump_fail(void *val) {
     }
 }
 
-// Overrides the weak handler in startup_CH592.S: print faulting PC on UART1, spin.
-__attribute__((interrupt("WCH-Interrupt-fast")))
-void HardFault_Handler(void) {
+// Overrides the weak handler in startup_CH592.S. No interrupt attribute:
+// we never return from here (reset instead), so no mret/HPE epilogue needed.
+// First stage is naked asm: capture ra/sp/stack before the compiler can
+// touch any register (ra is caller-saved — HPE preserved it in the
+// interrupted frame, but the register itself still holds the faulting
+// context's value at entry, and only until C code clobbers it).
+__attribute__((naked)) void HardFault_Handler(void) {
+    __asm volatile (
+        "la    t0, crash_box\n"
+        "sw    ra, 16(t0)\n"       // [4] ra at fault
+        "sw    sp, 20(t0)\n"       // [5] sp at fault (HPE frame included)
+        "mv    t1, sp\n"
+        "addi  t0, t0, 24\n"       // &crash_box[6]
+        "li    t2, 10\n"
+        "1:\n"
+        "lw    t3, 0(t1)\n"        // [6..15] top 10 stack words
+        "sw    t3, 0(t0)\n"
+        "addi  t1, t1, 4\n"
+        "addi  t0, t0, 4\n"
+        "addi  t2, t2, -1\n"
+        "bnez  t2, 1b\n"
+        "j     hardfault_stage2\n"
+    );
+}
+
+void hardfault_stage2(void) {
     uint32_t pc = __get_MEPC(); // CSR accessor from wch/RVMSIS/core_riscv.h
     static const char hex[] = "0123456789ABCDEF";
     char msg[] = "\r\nHARDFAULT pc=0x????????\r\n";
