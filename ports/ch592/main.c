@@ -37,7 +37,20 @@ int main(void) {
         // Ctrl-C is allowed (true): boot.py is user code, and a frozen
         // infinite loop must not brick the REPL on every boot.
         pyexec_frozen_module("boot.py", true);
-        pyexec_friendly_repl();
+        // Ctrl-A switches to raw REPL (used by mpremote/run-tests.py) and
+        // makes the current repl function return 0; only a forced exit
+        // (Ctrl-D soft reset) returns nonzero and leaves this inner loop.
+        for (;;) {
+            if (pyexec_mode_kind == PYEXEC_MODE_RAW_REPL) {
+                if (pyexec_raw_repl() != 0) {
+                    break;
+                }
+            } else {
+                if (pyexec_friendly_repl() != 0) {
+                    break;
+                }
+            }
+        }
         usb_cdc_set_mp_ready(false); // VM state is about to become invalid
         mp_deinit();
         #if MICROPY_PY_MACHINE_UART
