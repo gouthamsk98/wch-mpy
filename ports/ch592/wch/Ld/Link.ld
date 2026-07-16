@@ -167,7 +167,16 @@ SECTIONS
 		PROVIDE( _ebss = .);
 	} >RAM AT>FLASH
 
-	PROVIDE( _end = _ebss);
+	/* Crash black box: survives SYS_ResetExecute (RAM keeps contents across
+	   soft reset). NOLOAD + outside .bss/.data so startup neither zeroes nor
+	   initializes it. Added for the ch592 MicroPython port (not WCH stock). */
+	.noinit (NOLOAD) :
+	{
+		. = ALIGN(4);
+		*(.noinit*)
+	} >RAM
+
+	PROVIDE( _end = . );
 	PROVIDE( end = . );
 	
     .stack ORIGIN(RAM) + LENGTH(RAM) - __stack_size :

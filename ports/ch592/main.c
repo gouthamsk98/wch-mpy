@@ -12,6 +12,14 @@
 
 static char heap[14 * 1024];
 
+// Crash black box (.noinit: survives SYS_ResetExecute, not power-off).
+// [0]=magic, [1]=mepc/val, [2]=mcause, [3]=mtval. Read from the REPL with
+// machine.mem32; a fault auto-resets the board instead of spinning with USB
+// dead. Cleared only by power cycle or manual write.
+#define CRASH_MAGIC_HARDFAULT 0xDEADFA11u
+#define CRASH_MAGIC_NLRFAIL   0xDEADFA22u
+__attribute__((section(".noinit"))) volatile uint32_t crash_box[4];
+
 int main(void) {
     SetSysClock(CLK_SOURCE_PLL_60MHz);
 
@@ -106,6 +114,11 @@ mp_import_stat_t mp_import_stat(const char *path) {
 
 void nlr_jump_fail(void *val) {
     mp_hal_stdout_tx_strn("FATAL: nlr_jump_fail\r\n", 22);
+    crash_box[1] = (uint32_t)val;
+    crash_box[2] = 0;
+    crash_box[3] = 0;
+    crash_box[0] = CRASH_MAGIC_NLRFAIL;
+    SYS_ResetExecute();
     for (;;) {
     }
 }
@@ -120,6 +133,14 @@ void HardFault_Handler(void) {
         msg[17 + i] = hex[(pc >> (28 - 4 * i)) & 0xF];
     }
     UART1_SendString((uint8_t *)msg, sizeof(msg) - 1);
+    // Record the fault in the reset-surviving black box, then reset so the
+    // board recovers on its own (USB is dead in here; spinning would need a
+    // physical replug). Read back from the REPL via machine.mem32.
+    crash_box[1] = pc;
+    crash_box[2] = __get_MCAUSE();
+    crash_box[3] = __get_MTVAL();
+    crash_box[0] = CRASH_MAGIC_HARDFAULT;
+    SYS_ResetExecute();
     for (;;) {
     }
 }
