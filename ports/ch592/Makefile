@@ -44,6 +44,7 @@ SRC_C = \
 	usb_cdc.c \
 	$(WCH)/StdPeriphDriver/CH59x_sys.c \
 	$(WCH)/StdPeriphDriver/CH59x_clk.c \
+	$(WCH)/StdPeriphDriver/CH59x_adc.c \
 	$(WCH)/StdPeriphDriver/CH59x_gpio.c \
 	$(WCH)/StdPeriphDriver/CH59x_pwm.c \
 	$(WCH)/StdPeriphDriver/CH59x_pwr.c \

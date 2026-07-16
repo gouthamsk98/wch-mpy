@@ -69,6 +69,14 @@
 #define MICROPY_PY_MACHINE_PWM              (1)
 #define MICROPY_PY_MACHINE_PWM_INCLUDEFILE  "ports/ch592/machine_pwm.c"
 
+// machine.ADC: single-shot polled reads on the 12 ADC-capable pins (pins.c's
+// adc_ch column). No CORE_VBAT class constant -- see the deviation note in
+// machine_adc.c (VBAT needs a different PGA gain than pin channels, which
+// doesn't fit this task's lazy one-time-init model cleanly; per
+// task-6-brief.md's own fallback, ADC is pin-only).
+#define MICROPY_PY_MACHINE_ADC              (1)
+#define MICROPY_PY_MACHINE_ADC_INCLUDEFILE  "ports/ch592/machine_adc.c"
+
 // type definitions for the specific machine
 
 typedef long mp_off_t;
