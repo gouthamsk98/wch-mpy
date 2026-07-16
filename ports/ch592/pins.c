@@ -39,9 +39,11 @@
 // actually drives the hardware -- configures GPIO_Pin_14 *via GPIOB_ModeCfg*
 // (i.e. PB14, not PA14) for CH_PWM10, and GPIO_Pin_23 *via GPIOB_ModeCfg*
 // (PB23, not PA11) for CH_PWM11 (ch_pwm.c ~lines 106-115). The
-// GPIOPinRemap() doc comment in CH59x_gpio.c ("PWMX: PA12/PA13/PB4/PB6/PB7 ->
-// PA6/PA7/PB1/PB2/PB3") only lists 5 remappable PWMX pins, none of which are
-// PA11/PA14, and PWM8_CH11_GPIO's value (GPIOA_NUM_11) is suspiciously
+// GPIOPinRemap() doc comment in CH59x_gpio.c:203 ("PWMX: PA12/PA13 -> PA6/PA7")
+// lists only 2 remappable PWMX pins, neither of which are PA11/PA14 (weak
+// corroboration only -- it doesn't cover PWM6/10/11's pins either way, but
+// it doesn't support the static table's PA11/PA14 claim), and
+// PWM8_CH11_GPIO's value (GPIOA_NUM_11) is suspiciously
 // identical to the unrelated TMR_CH2_GPIO entry two lines below it in the
 // same header -- consistent with a copy/paste slip in the static table
 // rather than in the exercised pwm_create() switch. This table therefore

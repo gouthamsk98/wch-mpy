@@ -102,7 +102,14 @@ static bool pin_hw_dir_out(const machine_pin_obj_t *self) {
 }
 
 static bool pin_hw_pull_up(const machine_pin_obj_t *self) {
-    return self->port == PIN_PORT_A ? (R32_PA_PU & self->mask) != 0 : (R32_PB_PU & self->mask) != 0;
+    // GPIOx_ModeCfg's GPIO_ModeOut_PP_5mA/_20mA cases (CH59x_gpio.c:47-55)
+    // never clear R32_Px_PU when switching a pin from IN+PULL_UP to OUT --
+    // only the direction and PD_DRV bits are touched -- so a stale PU bit
+    // can be left set on an OUT pin. Guard the same way pin_hw_pull_down()
+    // already does: pull is only meaningful to report while the pin is an
+    // input.
+    return !pin_hw_dir_out(self)
+        && (self->port == PIN_PORT_A ? (R32_PA_PU & self->mask) != 0 : (R32_PB_PU & self->mask) != 0);
 }
 
 static bool pin_hw_pull_down(const machine_pin_obj_t *self) {
