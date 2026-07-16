@@ -145,8 +145,14 @@ typedef struct _machine_uart_obj_t {
     uint8_t bits;            // 5-8
     uint8_t parity;           // 0=None, 1=odd, 2=even
     uint8_t stop;              // 0=1 stop bit, 1=2 stop bits
-    uint16_t timeout;         // ms, read() total timeout
-    uint16_t timeout_char;    // ms, read() inter-character timeout
+    // ms; uint32_t (not uint16_t -- final-review finding #6) so a large
+    // caller-supplied timeout=/timeout_char= kwarg (mp_arg's u_int is a
+    // signed mp_int_t, effectively 31 usable bits after the >=0 check
+    // below) can't silently truncate at 65535 ms (~65.5 s). Heap-allocated
+    // per instance (mp_obj_malloc, at most 3 live UARTs), so the 4 extra
+    // bytes here don't touch the port's static RAM budget.
+    uint32_t timeout;         // read() total timeout
+    uint32_t timeout_char;    // read() inter-character timeout
     const machine_pin_obj_t *tx_pin;
     const machine_pin_obj_t *rx_pin;
     uint8_t *rxbuf;            // m_new'd ring storage (GC heap, never static)
@@ -224,16 +230,40 @@ static int uart_rx_get_one(machine_uart_obj_t *self) {
 // --- IRQ handlers ---------------------------------------------------
 //
 // Thin per task-4-brief: drain RX FIFO into the ring, nothing else. Line
-// status errors (framing/parity/overrun/break) are not surfaced -- reading
-// RBR still drains the byte that triggered them, which is enough to keep
-// the FIFO from wedging; Phase 1 doesn't plumb UART error reporting.
+// status errors (framing/parity/overrun/break) are not surfaced as
+// exceptions -- Phase 1 doesn't plumb UART error reporting -- but the
+// RB_LSR_OVER_ERR/PAR_ERR/FRAME_ERR/BREAK_ERR bits in R8_UARTx_LSR are RZ
+// (read-to-clear, CH592SFR.h:824-828/943-946) and RB_IER_LINE_STAT is
+// enabled in uart_hw_configure() below. If nothing ever reads LSR, the
+// line-status interrupt condition never clears, and the ISR re-enters
+// forever on the very next instruction after returning -- starving the
+// main loop and both REPL channels (final-review finding #1). The
+// `(void)R8_UARTx_LSR` read below is that clear; kept unconditionally (not
+// just gated behind an error branch) so it fires on every entry regardless
+// of which condition (RECV_RDY or LINE_STAT) woke the ISR.
+//
+// The NULL branch (self not yet stored in ch592_uart_table -- see the
+// ordering note above MP_STATE_PORT(ch592_uart_table[slot]) = self in
+// mp_machine_uart_init_helper) used to bare-return without touching the
+// hardware at all. A byte (or line-status condition) arriving in the
+// narrow window between PFIC_EnableIRQ() and that store would then leave
+// RECV_RDY/LINE_STAT permanently asserted with nothing draining it --
+// same forever-re-entering-ISR failure as above, just triggered by a
+// spurious/stale IRQ instead of a runtime line error (finding #2). Drain
+// RFC/RBR and read LSR here too so a spurious IRQ before `self` is live
+// can never wedge the vector.
 #define UART_IRQ_HANDLER(N) \
     __attribute__((interrupt("WCH-Interrupt-fast"))) \
     void UART##N##_IRQHandler(void) { \
         machine_uart_obj_t *self = MP_STATE_PORT(ch592_uart_table[uart_slot(N)]); \
         if (self == NULL) { \
+            (void)R8_UART##N##_LSR; \
+            while (R8_UART##N##_RFC) { \
+                (void)R8_UART##N##_RBR; \
+            } \
             return; \
         } \
+        (void)R8_UART##N##_LSR; \
         while (R8_UART##N##_RFC) { \
             uart_rx_put(self, R8_UART##N##_RBR); \
         } \
@@ -383,6 +413,17 @@ static void mp_machine_uart_init_helper(machine_uart_obj_t *self, size_t n_args,
         } else if (rxbuf_len > UART_MAX_RXBUF_LEN) {
             mp_raise_ValueError(MP_ERROR_TEXT("rxbuf too large"));
         }
+    } else if (rxbuf_len == 0) {
+        // mp_machine_uart_deinit() zeroes rxbuf_len (and NULLs rxbuf) so a
+        // deinitialized instance reports "empty" rather than dividing by
+        // zero (see uart_rx_avail()). If UART.init() is then called again
+        // without an explicit rxbuf= kwarg, self->rxbuf_len is still 0 here
+        // -- restore the constructor's default instead of allocating a
+        // zero-length ring: m_new(uint8_t, 0) returns NULL, so the ISR
+        // would write through a NULL rxbuf pointer and every ring index
+        // computed with `% self->rxbuf_len` below would divide by zero
+        // (final-review finding #3).
+        rxbuf_len = UART_DEFAULT_RXBUF_LEN;
     }
 
     // Resolve tx/rx pins: explicit kwargs must be supplied as a matching
@@ -414,9 +455,22 @@ static void mp_machine_uart_init_helper(machine_uart_obj_t *self, size_t n_args,
     self->rx_tail = 0;
 
     uart_configure_pins(self, tx, rx);
-    uart_hw_configure(self); // re-enables the IRQ
 
+    // Store the table pointer BEFORE uart_hw_configure() (its last action
+    // is PFIC_EnableIRQ()) -- the ring is already (re)allocated and its
+    // indices reset above, so it's safe for the ISR to see a fully-formed
+    // `self` the instant the IRQ can fire. Storing it after
+    // uart_hw_configure() left a window where a byte (or spurious
+    // line-status condition) arriving right after the IRQ was enabled
+    // would make the ISR read NULL, take the "not yet live" branch, and --
+    // before finding #1/#2's fix -- return without draining anything,
+    // re-entering forever (final-review finding #2). The ISR's NULL branch
+    // now also drains RFC/RBR/LSR itself as a second, independent layer of
+    // protection, so this reordering and that drain are complementary, not
+    // alternatives.
     MP_STATE_PORT(ch592_uart_table[slot]) = self;
+
+    uart_hw_configure(self); // re-enables the IRQ
 }
 
 static mp_obj_t mp_machine_uart_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *args) {
@@ -493,6 +547,20 @@ static bool mp_machine_uart_txdone(machine_uart_obj_t *self) {
     }
 }
 
+// Time (ms) to shift out one frame at the configured line settings/baudrate:
+// 1 start bit + data bits + (1 if parity enabled) + (1 or 2 stop bits).
+// Used by both write() (per-byte deadline floor, finding #4) and
+// MP_STREAM_FLUSH (baudrate-derived cap, finding #7) so a slow baudrate
+// can't make either time out mid-transfer while the FIFO is still
+// genuinely draining. Deliberately the plain `(bits*1000)/baud` the
+// final-review brief specifies (not a ceiling division) -- the 1 ms floor
+// below covers the rounding-down slack at all supported bauds.
+static uint32_t uart_frame_time_ms(machine_uart_obj_t *self) {
+    uint32_t bits_per_frame = 1 + self->bits + (self->parity != 0 ? 1 : 0) + (self->stop ? 2 : 1);
+    uint32_t ms = (bits_per_frame * 1000) / self->baudrate;
+    return ms < 1 ? 1 : ms;
+}
+
 static mp_uint_t mp_machine_uart_read(mp_obj_t self_in, void *buf_in, mp_uint_t size, int *errcode) {
     machine_uart_obj_t *self = MP_OBJ_TO_PTR(self_in);
     uint8_t *dest = buf_in;
@@ -525,7 +593,18 @@ static mp_uint_t mp_machine_uart_read(mp_obj_t self_in, void *buf_in, mp_uint_t 
 static mp_uint_t mp_machine_uart_write(mp_obj_t self_in, const void *buf_in, mp_uint_t size, int *errcode) {
     machine_uart_obj_t *self = MP_OBJ_TO_PTR(self_in);
     const uint8_t *src = buf_in;
-    mp_uint_t deadline = mp_hal_ticks_ms() + self->timeout;
+    // Wait floor per FIFO-full check: at least one frame's transmit time,
+    // so a still-draining 8-byte TX FIFO can never trip the deadline
+    // between two bytes even at self->timeout == 0 (the constructor
+    // default). Without this, the old single-shot `deadline` computed
+    // once up front trips on the very first FIFO-full check once the
+    // 8-byte hardware FIFO fills, truncating any write longer than 8
+    // bytes (final-review finding #4).
+    mp_uint_t wait_ms = uart_frame_time_ms(self);
+    if (self->timeout > wait_ms) {
+        wait_ms = self->timeout;
+    }
+    mp_uint_t deadline = mp_hal_ticks_ms() + wait_ms;
 
     size_t i = 0;
     while (i < size) {
@@ -550,6 +629,13 @@ static mp_uint_t mp_machine_uart_write(mp_obj_t self_in, const void *buf_in, mp_
             default: break;
         }
         i++;
+        // Progress-based deadline refresh -- every byte accepted into the
+        // FIFO pushes the deadline back out by wait_ms, mirroring how
+        // read()'s timeout_char refresh (above) re-arms on every byte
+        // received. Only a genuine stall (FIFO stops draining, e.g. no RX
+        // side ever reads it) can now hit the deadline; cumulative
+        // multi-byte transmit time never can.
+        deadline = mp_hal_ticks_ms() + wait_ms;
     }
 
     if (i == 0 && size > 0) {
@@ -581,7 +667,18 @@ static mp_uint_t mp_machine_uart_ioctl(mp_obj_t self_in, mp_uint_t request, uint
             }
         }
     } else if (request == MP_STREAM_FLUSH) {
-        mp_uint_t deadline = mp_hal_ticks_ms() + 100; // generous fixed cap; TX has no ring to size a timeout from
+        // Cap derived from baudrate: 8 frames' worth (UART_FIFO_SIZE, the
+        // deepest the TX FIFO can be) plus a fixed margin, floored at
+        // 100 ms. A fixed 100 ms cap (the old behavior) is generous at
+        // 115200 baud but is *not enough* time to drain a full 8-byte FIFO
+        // at low bauds (e.g. 300 baud: one frame alone is ~33 ms, 8 frames
+        // ~267 ms) -- flush() would then raise ETIMEDOUT on a link that's
+        // simply slow, not stalled (final-review finding #7).
+        mp_uint_t cap = (mp_uint_t)uart_frame_time_ms(self) * UART_FIFO_SIZE + 20;
+        if (cap < 100) {
+            cap = 100;
+        }
+        mp_uint_t deadline = mp_hal_ticks_ms() + cap;
         while (!mp_machine_uart_txdone(self)) {
             if ((int32_t)(mp_hal_ticks_ms() - deadline) >= 0) {
                 *errcode = MP_ETIMEDOUT;

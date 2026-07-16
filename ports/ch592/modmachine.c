@@ -95,7 +95,13 @@ MP_NORETURN static void mp_machine_deepsleep(size_t n_args, const mp_obj_t *args
 
 #endif // MICROPY_PY_MACHINE_BARE_METAL_FUNCS
 
+// UART and PWM are NOT listed here: extmod/modmachine.c's own globals
+// table already registers MP_QSTR_UART/MP_QSTR_PWM under
+// `#if MICROPY_PY_MACHINE_UART` / `#if MICROPY_PY_MACHINE_PWM`
+// (extmod/modmachine.c ~237-238, ~231-232), and mpconfigport.h sets both
+// options to 1 for this port -- so listing them again here duplicated
+// both qstr keys in machine's globals dict (final-review finding #5).
+// Pin has no such guarded entry in extmod's table (it's fully
+// port-specific), so it still needs to be added here.
 #define MICROPY_PY_MACHINE_EXTRA_GLOBALS \
-    { MP_ROM_QSTR(MP_QSTR_Pin), MP_ROM_PTR(&machine_pin_type) }, \
-    { MP_ROM_QSTR(MP_QSTR_UART), MP_ROM_PTR(&machine_uart_type) }, \
-    { MP_ROM_QSTR(MP_QSTR_PWM), MP_ROM_PTR(&machine_pwm_type) },
+    { MP_ROM_QSTR(MP_QSTR_Pin), MP_ROM_PTR(&machine_pin_type) },

@@ -250,18 +250,26 @@ static mp_obj_t mp_machine_pwm_make_new(const mp_obj_type_t *type, size_t n_args
     self->ch = pin->pwm_ch;
     self->duty_u16 = 0;
 
+    // Validate freq/duty (can raise ValueError -- out-of-range freq, or a
+    // shared-block-frequency conflict with another already-active channel)
+    // BEFORE mutating this pin's GPIO mode below. Reordered from an
+    // earlier version that configured the GPIO first: on the raise path,
+    // that left the pin already switched into PWM-capable push-pull
+    // output with no PWM channel actually programmed for it, a stray
+    // hardware side effect of a constructor call that raised
+    // (final-review finding #8).
+    mp_map_t kw_args;
+    mp_map_init_fixed_table(&kw_args, n_kw, args + n_args);
+    mp_machine_pwm_init_helper(self, n_args - 1, args + 1, &kw_args);
+
     // GPIO push-pull output: matches every case of ch_pwm.c's pwm_create()
-    // (GPIOA_ModeCfg/GPIOB_ModeCfg(..., GPIO_ModeOut_PP_5mA) before
-    // PWMX_CLKCfg/CycleCfg).
+    // (GPIOA_ModeCfg/GPIOB_ModeCfg(..., GPIO_ModeOut_PP_5mA)), just done
+    // after the frequency/duty validation above instead of before it.
     if (pin->port == PIN_PORT_A) {
         GPIOA_ModeCfg(pin->mask, GPIO_ModeOut_PP_5mA);
     } else {
         GPIOB_ModeCfg(pin->mask, GPIO_ModeOut_PP_5mA);
     }
-
-    mp_map_t kw_args;
-    mp_map_init_fixed_table(&kw_args, n_kw, args + n_args);
-    mp_machine_pwm_init_helper(self, n_args - 1, args + 1, &kw_args);
 
     return MP_OBJ_FROM_PTR(self);
 }

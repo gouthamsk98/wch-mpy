@@ -69,7 +69,12 @@ const machine_pin_obj_t machine_pin_obj[MACHINE_PIN_OBJ_LEN] = {
     PA(5, CH_EXTIN_1, PIN_NO_PWM),  // ch_adc.c:22 (ADC_CHANNEL_1 -> PA5)
     PA(6, PIN_NO_ADC, PIN_NO_PWM),
     PA(7, CH_EXTIN_11, PIN_NO_PWM), // ch_adc.c:70 (ADC_CHANNEL_11 -> PA7)
-    PA(8, CH_EXTIN_12, PIN_NO_PWM), // ch_adc.c:75 (ADC_CHANNEL_12 -> PA8)
+    // PA8/PA9 are the UART1 debug console/REPL pins (main.c: RX=PA8 pull-up
+    // input, TX=PA9 push-pull output, both configured and UART1_DefInit()'d
+    // before mp_init() runs). Reconfiguring either pin's GPIO mode (e.g.
+    // Pin("A8").init(Pin.OUT)) or driving them from Python will interfere
+    // with or kill the UART1 REPL. Comment only, not enforced here.
+    PA(8, CH_EXTIN_12, PIN_NO_PWM), // ch_adc.c:75 (ADC_CHANNEL_12 -> PA8); also UART1 RX in main.c
     PA(9, CH_EXTIN_13, PIN_NO_PWM), // ch_adc.c:80 (ADC_CHANNEL_13 -> PA9); also UART1 TX in main.c
     PA(10, CH_EXTIN_10, PIN_NO_PWM), // ch_adc.c:65 (ADC_CHANNEL_10 -> PA10)
     PA(11, PIN_NO_ADC, PIN_NO_PWM), // NOT CH_PWM11 -- see deviation note above
@@ -89,8 +94,16 @@ const machine_pin_obj_t machine_pin_obj[MACHINE_PIN_OBJ_LEN] = {
     PB(7, PIN_NO_ADC, CH_PWM9),  // ch_pwm.c:101-104
     PB(8, PIN_NO_ADC, PIN_NO_PWM),
     PB(9, PIN_NO_ADC, PIN_NO_PWM),
-    PB(10, PIN_NO_ADC, PIN_NO_PWM),
-    PB(11, PIN_NO_ADC, PIN_NO_PWM),
+    // PB10/PB11 are the USB D-/D+ lines (bUDM/bUDP, CH592SFR.h:667,671).
+    // usb_cdc.c's InitCDCDevice() drives the USB peripheral directly and
+    // never goes through machine.Pin/GPIOx_ModeCfg for these two -- but
+    // nothing in this table stops a user script from doing
+    // Pin("B10").init(Pin.OUT) and reconfiguring them anyway.
+    // Driving/reconfiguring either pin's GPIO mode out from under the USB
+    // peripheral will desync or kill the USB CDC REPL. Comment only, not
+    // enforced here.
+    PB(10, PIN_NO_ADC, PIN_NO_PWM), // USB D- (UDM)
+    PB(11, PIN_NO_ADC, PIN_NO_PWM), // USB D+ (UDP)
     PB(12, PIN_NO_ADC, PIN_NO_PWM),
     PB(13, PIN_NO_ADC, PIN_NO_PWM),
     PB(14, PIN_NO_ADC, CH_PWM10), // ch_pwm.c:106-109 (GPIOB_ModeCfg(GPIO_Pin_14,...) -> CH_PWM10)

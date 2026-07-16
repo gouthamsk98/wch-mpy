@@ -130,6 +130,19 @@ const UINT8 USB_DEV_PARA_CDC_SERIAL_STR[] = "WCH121212TS1";
 const UINT8 USB_DEV_PARA_CDC_PRODUCT_STR[] = "USB2.0 To Serial Port";
 const UINT8 USB_DEV_PARA_CDC_MANUFACTURE_STR[] = "YUDU-ROBOTICS";
 
+// The string-descriptor path below (case 1/2/3, ~line 461) builds
+// `ep0_str_len * 2 + 2` bytes (UTF-16LE-ish encoding: 2 bytes/char + a
+// 2-byte header) into ep0_send_buf[128] with no length check of its own.
+// ep0_str_len is `(UINT8)strlen(...)` of one of these three literals, so
+// that write only fits provably if each literal is <= 63 chars: 63*2+2 ==
+// 128 exactly; 64*2+2 == 130 would overflow. sizeof(...)-1 (drop the NUL)
+// is a compile-time constant for a string-literal-initialized array, so
+// this is checked at build time rather than trusted as a comment
+// (final-review finding #11).
+MP_STATIC_ASSERT(sizeof(USB_DEV_PARA_CDC_SERIAL_STR) - 1 <= 63);
+MP_STATIC_ASSERT(sizeof(USB_DEV_PARA_CDC_PRODUCT_STR) - 1 <= 63);
+MP_STATIC_ASSERT(sizeof(USB_DEV_PARA_CDC_MANUFACTURE_STR) - 1 <= 63);
+
 typedef struct DevInfo
 {
   UINT8 UsbConfig;    // USB���ñ�־
