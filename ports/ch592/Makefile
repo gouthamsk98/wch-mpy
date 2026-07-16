@@ -31,11 +31,13 @@ LIBS += -L$(WCH)/StdPeriphDriver -lISP592
 SRC_C = \
 	main.c \
 	mphalport.c \
+	usb_cdc.c \
 	$(WCH)/StdPeriphDriver/CH59x_sys.c \
 	$(WCH)/StdPeriphDriver/CH59x_clk.c \
 	$(WCH)/StdPeriphDriver/CH59x_gpio.c \
 	$(WCH)/StdPeriphDriver/CH59x_pwr.c \
 	$(WCH)/StdPeriphDriver/CH59x_uart1.c \
+	$(WCH)/StdPeriphDriver/CH59x_usbdev.c \
 	$(WCH)/RVMSIS/core_riscv.c \
 	shared/readline/readline.c \
 	shared/runtime/gchelper_generic.c \
