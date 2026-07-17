@@ -135,22 +135,20 @@ print(adc1.read_u16())
 API + shared-frequency rule (no wiring needed):
 ```python
 from machine import PWM
-pwm = PWM(Pin("SERVO1"), freq=50, duty_u16=4915)   # ~1.5 ms pulse
+pwm = PWM(Pin("SERVO1"), freq=1000, duty_u16=32768)
 print(pwm)
 PWM(Pin("SERVO2"), freq=2000)
 ```
 **Expected:** the repr prints, then the second call raises
 `ValueError: PWM freq is shared; deinit other channels first`.
 
-With a servo on the **SERVO1 connector** (optional):
 ```python
-import time
-for d in (3277, 4915, 6553, 4915):   # 1.0 / 1.5 / 2.0 / 1.5 ms
-    pwm.duty_u16(d)
-    time.sleep(1)
 pwm.deinit()
+PWM(Pin("SERVO1"), freq=50)
 ```
-**Expected:** the servo sweeps to each position, then releases.
+**Expected:** `ValueError: PWM freq out of range (922-235294 Hz)` — hobby-servo
+frequencies (50 Hz) are below the current hardware range; 16-bit PWM mode for
+servos is a planned feature. This error is correct current behavior.
 
 ## 9. UART
 

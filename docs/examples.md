@@ -156,24 +156,18 @@ while True:
     time.sleep_ms(500)
 ```
 
-## 9. Servo sweep (servo on SERVO1) ⚠️
+## 9. Servo — not supported yet
 
-50 Hz, pulse 1.0→2.0 ms. duty_u16 = pulse_us * 65535 // 20000.
+Hobby servos need a 50 Hz PWM signal, but the current firmware's PWM runs
+922 Hz - 235 kHz (8-bit cycle mode). 50 Hz needs the chip's 16-bit PWM cycle
+mode, which is planned but not implemented yet. Until then:
 
 ```python
 from machine import Pin, PWM
-import time
-servo = PWM(Pin("SERVO1"), freq=50, duty_u16=4915)   # center (1.5 ms)
-time.sleep_ms(500)
-while True:
-    for us in range(1000, 2001, 50):       # 1.0 -> 2.0 ms
-        servo.duty_u16(us * 65535 // 20000)
-        time.sleep_ms(30)
-    for us in range(2000, 999, -50):       # back
-        servo.duty_u16(us * 65535 // 20000)
-        time.sleep_ms(30)
+PWM(Pin("SERVO1"), freq=50)
 ```
-`servo.deinit()` releases the pin after Ctrl-C.
+**Expected (current firmware):** `ValueError: PWM freq out of range (922-235294 Hz)`
+— this error is correct behavior, not a bug.
 
 ## 10. Motor 2 speed ramp ⚠️
 
