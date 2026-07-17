@@ -121,6 +121,41 @@ const machine_pin_obj_t machine_pin_obj[MACHINE_PIN_OBJ_LEN] = {
 #undef PA
 #undef PB
 
+// Poki board aliases (resources/poki_pin_map.png). Index = position in
+// machine_pin_obj[]: A0-A15 -> 0-15, B0-B23 -> 16-39. Aliases are checked
+// BEFORE plain pin names in pin_find(), so the buttons keep their exact
+// silkscreen names "B1"/"B2" and deliberately shadow GPIO pins B1/B2
+// (unbonded on Poki); those two GPIOs remain reachable by integer index,
+// Pin(17)/Pin(18).
+typedef struct _machine_pin_alias_t {
+    qstr name;
+    uint8_t idx;
+} machine_pin_alias_t;
+
+static const machine_pin_alias_t machine_pin_alias[] = {
+    { MP_QSTR_LED, 5 },         // status LED, PA5 (also UART3 default TX)
+    { MP_QSTR_STATUS_LED, 5 },
+    { MP_QSTR_IR, 10 },         // IR receiver, PA10
+    { MP_QSTR_MOTOR1_A, 9 },    // PA9 (also UART1 debug console TX)
+    { MP_QSTR_MOTOR1_B, 11 },   // PA11
+    { MP_QSTR_MOTOR2_A, 23 },   // PB7 (also UART0 default TX)
+    { MP_QSTR_MOTOR2_B, 22 },   // PB6
+    { MP_QSTR_SERVO1, 13 },     // PA13 (PWM-capable)
+    { MP_QSTR_SERVO2, 20 },     // PB4 (PWM-capable)
+    { MP_QSTR_B1, 8 },          // button B1, PA8 (also UART1 debug console RX)
+    { MP_QSTR_B2, 39 },         // button B2, PB23
+    { MP_QSTR_C1, 6 },          // PA6
+    { MP_QSTR_C2, 7 },          // PA7
+    { MP_QSTR_D1, 29 },         // PB13
+    { MP_QSTR_D2, 4 },          // PA4
+    { MP_QSTR_ADC1, 12 },       // PA12
+    { MP_QSTR_ADC2, 16 },       // PB0
+    { MP_QSTR_SDA, 30 },        // PB14
+    { MP_QSTR_SCL, 31 },        // PB15
+    { MP_QSTR_MISO, 15 },       // PA15
+    { MP_QSTR_MOSI, 14 },       // PA14 (WS2812 strip data)
+};
+
 const machine_pin_obj_t *pin_find(mp_obj_t obj) {
     // Already a Pin instance: hand it back (Pin objects ARE table entries).
     if (mp_obj_is_type(obj, &machine_pin_type)) {
@@ -129,6 +164,13 @@ const machine_pin_obj_t *pin_find(mp_obj_t obj) {
 
     if (mp_obj_is_str(obj)) {
         const char *name = mp_obj_str_get_str(obj);
+        // Aliases first: "B1"/"B2" are the board buttons and deliberately
+        // shadow GPIO pins B1/B2 (see alias table comment).
+        for (size_t i = 0; i < MP_ARRAY_SIZE(machine_pin_alias); i++) {
+            if (strcmp(qstr_str(machine_pin_alias[i].name), name) == 0) {
+                return &machine_pin_obj[machine_pin_alias[i].idx];
+            }
+        }
         for (size_t i = 0; i < MACHINE_PIN_OBJ_LEN; i++) {
             if (strcmp(qstr_str(machine_pin_obj[i].name), name) == 0) {
                 return &machine_pin_obj[i];

@@ -45,6 +45,11 @@ from machine import Pin, UART, PWM, ADC
 import time
 
 p = Pin("A4", Pin.IN, Pin.PULL_UP)   # GPIOA/GPIOB, "A0".."B23"
+led = Pin("LED", Pin.OUT)             # Poki aliases: LED/STATUS_LED, IR, MOTOR1_A/B,
+btn = Pin("B1", Pin.IN, Pin.PULL_UP)  #   MOTOR2_A/B, SERVO1/2, B1/B2 (buttons), C1/C2,
+                                      #   D1/D2, ADC1/2, SDA/SCL, MISO/MOSI.
+                                      #   NB: button aliases B1/B2 shadow GPIO pins
+                                      #   B1/B2 (unbonded); use Pin(17)/Pin(18) for those.
 adc = ADC(Pin("A4"))                  # 12-bit, read_u16()
 pwm = PWM(Pin("A12"), freq=1000, duty_u16=32768)  # PWMX block: freq shared across channels
 u = UART(3)                           # UART 0/2/3 (UART1 is the console); tx=A5 rx=A4 for UART3
