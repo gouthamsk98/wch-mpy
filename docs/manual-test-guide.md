@@ -204,11 +204,38 @@ time.ticks_ms() < time.ticks_ms() or "monotonic-ish ok"
 ```
 **Expected:** `'monotonic-ish ok'`
 
-## 11. Raw REPL (tooling protocol)
+## 11. Pasting multi-line code
 
+Pasting a code block straight at the `>>>` prompt usually breaks on
+indentation (the REPL auto-indents on top of your paste). Use one of these:
+
+**Paste mode (Ctrl-E) — recommended for humans.**
+Press **Ctrl-E**. **Expected:** `paste mode; Ctrl-C to cancel, Ctrl-D to finish`
+and a `===` prompt. Now paste your block, e.g.:
+
+```python
+def greet(n):
+    return 'hi ' + n
+
+print(greet('tester'))
+```
+
+then press **Ctrl-D**. **Expected:** `hi tester` and a fresh `>>>`.
+
+**Raw REPL (Ctrl-A) — the machine protocol** (what `mpremote` uses).
 Press **Ctrl-A**. **Expected:** `raw REPL; CTRL-B to exit` and a `>` prompt.
-Type `print('raw ok')` then **Ctrl-D**. **Expected:** `OK` then `raw ok`.
-Press **Ctrl-B**. **Expected:** the normal banner and `>>>` return.
+Paste or type code (there is no echo — that's normal), press **Ctrl-D** to
+run it. **Expected:** `OK` followed by the output. Press **Ctrl-B** to get the
+normal `>>>` back.
+
+> **picocom users:** Ctrl-A is picocom's own escape key. To send a literal
+> Ctrl-A to the board, press **Ctrl-A twice**. (Ctrl-E for paste mode is not
+> affected — prefer it.)
+
+> **Size limit:** paste at most ~200 characters per go, or paste in chunks —
+> the board's USB receive buffer is 256 bytes and very large single pastes can
+> drop characters (a known limitation, fix planned). For whole files, use
+> `mpremote run yourfile.py`, which has flow control and no size limit.
 
 (If `mpremote` is installed: `mpremote exec "print(1+1)"` should print `2`.)
 
