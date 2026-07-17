@@ -1,5 +1,4 @@
 # wch-mpy
-claude --resume 509c5dc5-c729-4d45-85b0-d6f4afc67d36
 MicroPython port for the **WCH CH592** — a RISC-V Bluetooth LE microcontroller from WCH's **CH59x family**. The REPL runs over the chip's native USB (CDC-ACM, `/dev/ttyACM*`) with UART1 (TX PA9, 115200) as a debug mirror.
 
 ## Target microcontroller
