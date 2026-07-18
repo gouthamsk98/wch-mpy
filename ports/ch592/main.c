@@ -10,7 +10,7 @@
 #include "CH59x_common.h"
 #include "usb_cdc.h"
 
-static char heap[14 * 1024];
+extern char _end, _heap_end;   // Link.ld: heap = everything between static data and the stack
 
 // Crash black box (.noinit: survives SYS_ResetExecute, not power-off).
 // [0]=magic, [1]=mepc/val, [2]=mcause, [3]=mtval, [4]=ra, [5]=sp,
@@ -38,7 +38,7 @@ int main(void) {
     mp_stack_set_limit(3 * 1024); // 4 KB stack minus safety margin
 
     for (;;) {
-        gc_init(heap, heap + sizeof(heap));
+        gc_init(&_end, &_heap_end);
         mp_init();
         usb_cdc_set_mp_ready(true); // now safe to service Ctrl-C via USB CDC
         // Frozen boot.py: runs once per (soft-)reset, before the REPL. Errors
