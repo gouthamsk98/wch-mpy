@@ -135,7 +135,9 @@ typedef struct _machine_pwm_obj_t {
 static uint32_t pwm_block_freq;
 static uint8_t pwm_active_mask;
 
-// Task 2 additions (3 B total, well under the 8 B static budget):
+// Task 2 additions (4 B measured after compiler alignment/packing -- 1 B
+// bool + 1 B pad + 2 B uint16_t -- well under the original 8 B static
+// budget):
 // pwm_block_16bit: which cycle-length mode (PWMX_CycleCfg's fixed 255-tick
 // 8-bit mode, or PWMX_16bit_CycleCfg's runtime-length 16-bit mode) is
 // currently programmed into the shared R8_PWM_CONFIG mode bits.
@@ -146,6 +148,30 @@ static uint8_t pwm_active_mask;
 // so both modes share one duty code path.
 static bool pwm_block_16bit;
 static uint16_t pwm_block_cycle;
+
+// Fix-round-1 addition (16 B, explicitly authorized by code review since
+// correctness requires it -- see pwm_relatch_duties() below for why a
+// per-channel duty_u16 table, not just self->duty_u16 on the calling
+// channel's object, is unavoidable here): last-applied duty_u16 for each
+// of the 8 possible PWMX channels, indexed by pwm_ch_index(ch) (0=CH_PWM4
+// .. 7=CH_PWM11). machine_pwm_obj_t already stores duty_u16 per-object,
+// but the block-global freq-change path (mp_machine_pwm_freq_set) has no
+// way to reach *other* channels' Python objects to re-read theirs -- this
+// port keeps no registry of live PWM objects (unlike, say, machine_uart.c's
+// GC-root table, which exists for a different reason: surviving Ctrl-D,
+// not cross-object lookup) -- so a small plain-value side table is the
+// cheapest correct fix, and (being plain uint16_t, not object pointers) it
+// needs no GC-root wiring the way a live-object table would.
+static uint16_t pwm_ch_duty_u16[8];
+
+// self->ch (machine_pwm_obj_t.ch, pins.c's pwm_ch column) is always a
+// single bit -- CH_PWM4=0x01 (idx 0) .. CH_PWM11=0x80 (idx 7) -- so
+// __builtin_ctz gives the pwm_ch_duty_u16[] index directly. Never called
+// with ch==0 (every caller passes an active channel's own bit or a bit
+// drawn from pwm_active_mask, both always nonzero).
+static inline uint8_t pwm_ch_index(uint8_t ch) {
+    return (uint8_t)__builtin_ctz(ch);
+}
 
 // Program the shared divider + cycle length for `freq` Hz. Does NOT check
 // the block-global sharing rule (callers do that first) or per-channel
@@ -256,7 +282,50 @@ static void pwm_apply_duty(machine_pwm_obj_t *self, uint16_t duty_u16) {
         PWMX_ACTOUT(self->ch, (uint8_t)hw, High_Level, ENABLE);
     }
     pwm_active_mask |= self->ch;
+    pwm_ch_duty_u16[pwm_ch_index(self->ch)] = duty_u16;
     self->duty_u16 = duty_u16;
+}
+
+// Fix-round-1: re-latch every currently-active channel's raw hw duty
+// register from its last-known duty_u16 (pwm_ch_duty_u16[]), targeting
+// whichever cycle length pwm_program_freq() just programmed.
+//
+// Why this is needed: the PWMX block's cycle length is shared by all 8
+// channels (this whole file's premise -- "one hardware frequency for the
+// whole block"). pwm_duty_u16_to_hw() converts a logical duty_u16 into a
+// raw tick count *at the cycle length active at the moment of the call* --
+// so a channel's raw register keeps whatever tick count it was last
+// written with even after a *different* channel's freq() call reprograms
+// the shared cycle length underneath it. In 8-bit mode this was
+// unobservable (cycle is always the fixed 255, so it never actually
+// changes), which is exactly why the original task-2 patch missed it --
+// but 16-bit mode's cycle is a runtime value that differs per frequency,
+// so it broke silently there. Concrete repro traced in task-2-report.md's
+// "Fix round 1" section: PWM(SERVO1, freq=50, duty_u16=32768) writes
+// hw=30000 (cycle 60000); a later SERVO1.freq(60) reprograms cycle to
+// 62500 with no relatch, leaving the stale hw=30000 sitting at 48% of the
+// new period instead of 50%, while duty_u16() still (correctly, per its
+// own contract) reports the unchanged logical value 32768 -- the drift is
+// entirely in the raw register, invisible to Python-level state.
+//
+// Called unconditionally after every successful pwm_program_freq() call,
+// not just when the cycle length actually changed -- the loop is at most
+// 8 register writes gated by pwm_active_mask (usually 0-2 in practice),
+// so unconditional is simpler and cannot be wrong, only occasionally
+// redundant.
+static void pwm_relatch_duties(void) {
+    for (uint8_t idx = 0; idx < 8; idx++) {
+        uint8_t bit = (uint8_t)(1u << idx);
+        if ((pwm_active_mask & bit) == 0) {
+            continue;
+        }
+        uint16_t hw = pwm_duty_u16_to_hw(pwm_ch_duty_u16[idx]);
+        if (pwm_block_16bit) {
+            PWMX_16bit_ACTOUT(bit, hw, High_Level, ENABLE);
+        } else {
+            PWMX_ACTOUT(bit, (uint8_t)hw, High_Level, ENABLE);
+        }
+    }
 }
 
 static void mp_machine_pwm_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t kind) {
@@ -275,6 +344,10 @@ static void mp_machine_pwm_freq_set(machine_pwm_obj_t *self, mp_int_t freq) {
         mp_raise_ValueError(MP_ERROR_TEXT("PWM freq is shared; deinit other channels first"));
     }
     pwm_program_freq(freq, self->ch);
+    // Re-latch every active channel's raw duty register for the
+    // (possibly new) cycle length -- see pwm_relatch_duties()'s comment
+    // for why this is required even when self is the only active channel.
+    pwm_relatch_duties();
 }
 
 static mp_obj_t mp_machine_pwm_freq_get(machine_pwm_obj_t *self) {
@@ -402,6 +475,7 @@ static mp_obj_t mp_machine_pwm_make_new(const mp_obj_type_t *type, size_t n_args
 static void mp_machine_pwm_deinit(machine_pwm_obj_t *self) {
     PWMX_ACTOUT(self->ch, 0, High_Level, DISABLE);
     pwm_active_mask &= ~self->ch;
+    pwm_ch_duty_u16[pwm_ch_index(self->ch)] = 0;
     if (pwm_active_mask == 0) {
         pwm_block_freq = 0;
         pwm_block_16bit = false;
@@ -413,20 +487,25 @@ static void mp_machine_pwm_deinit(machine_pwm_obj_t *self) {
 // next gc_init() -- same ordering intent as machine_uart_deinit_all()
 // (silence hardware and reset the block-global software state before the
 // heap it might otherwise seem to reference gets reused), except PWM needs
-// no GC-root table: pwm_active_mask/pwm_block_freq are the only state that
-// must not survive Ctrl-D (the hardware channels would otherwise keep
-// driving pins with the previous session's frequency/duty), and both are
-// plain file-scope statics already reachable here without a pointer table.
-// Writing R8_PWM_OUT_EN = 0 directly (rather than looping PWMX_ACTOUT() per
-// active bit) disables every channel's output in one register write --
-// CH59x_pwm.c's own PWMX_ACTOUT(..., DISABLE) does exactly
-// `R8_PWM_OUT_EN &= ~(ch)` per channel, so clearing the whole register is
-// equivalent and unconditionally correct even if pwm_active_mask were ever
-// out of sync with the hardware.
+// no GC-root table: pwm_active_mask/pwm_block_freq/pwm_ch_duty_u16 are the
+// only state that must not survive Ctrl-D (the hardware channels would
+// otherwise keep driving pins with the previous session's frequency/duty),
+// and all are plain file-scope statics (pwm_ch_duty_u16 holds raw uint16_t
+// values, not object pointers, so it needs no GC-root wiring either)
+// already reachable here without a pointer table. Writing R8_PWM_OUT_EN = 0
+// directly (rather than looping PWMX_ACTOUT() per active bit) disables
+// every channel's output in one register write -- CH59x_pwm.c's own
+// PWMX_ACTOUT(..., DISABLE) does exactly `R8_PWM_OUT_EN &= ~(ch)` per
+// channel, so clearing the whole register is equivalent and
+// unconditionally correct even if pwm_active_mask were ever out of sync
+// with the hardware.
 void machine_pwm_deinit_all(void) {
     R8_PWM_OUT_EN = 0;
     pwm_active_mask = 0;
     pwm_block_freq = 0;
     pwm_block_16bit = false;
     pwm_block_cycle = 0;
+    for (uint8_t idx = 0; idx < 8; idx++) {
+        pwm_ch_duty_u16[idx] = 0;
+    }
 }

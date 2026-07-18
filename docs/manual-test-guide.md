@@ -163,6 +163,21 @@ target frequency without clamping lands at 4 Hz; anything below that starts
 drifting more than ~19% off the requested frequency, so it's rejected
 rather than silently producing a wrong signal).
 
+Two of the eight PWM channels have no 16-bit (servo-range) hardware at
+all — `SDA` (pin B14, CH_PWM10) and `B2` (pin B23, CH_PWM11). They still
+work fine for ordinary 8-bit PWM (922 Hz - 235294 Hz), just not below
+922 Hz:
+```python
+from machine import Pin, PWM
+PWM(Pin("SDA"), freq=50)
+```
+**Expected:** `ValueError: PWM 16-bit mode (freq<922Hz) not supported on
+this pin` — CH59x_pwm.c's `PWMX_16bit_ACTOUT()` only has data registers for
+CH_PWM4-CH_PWM9; a 16-bit-range request on CH_PWM10/CH_PWM11 would
+silently drive an undefined pulse width if not rejected. `SERVO1`/`SERVO2`
+(the two board-labeled servo connectors) are both wired to CH_PWM4-CH_PWM9
+channels and are unaffected — use those two pins for servo work.
+
 ## 9. UART
 
 ```python
