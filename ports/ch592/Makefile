@@ -66,11 +66,13 @@ SRC_C = \
 	mphalport.c \
 	pins.c \
 	machine_pin.c \
+	machine_i2c.c \
 	usb_cdc.c \
 	$(WCH)/StdPeriphDriver/CH59x_sys.c \
 	$(WCH)/StdPeriphDriver/CH59x_clk.c \
 	$(WCH)/StdPeriphDriver/CH59x_adc.c \
 	$(WCH)/StdPeriphDriver/CH59x_gpio.c \
+	$(WCH)/StdPeriphDriver/CH59x_i2c.c \
 	$(WCH)/StdPeriphDriver/CH59x_pwm.c \
 	$(WCH)/StdPeriphDriver/CH59x_pwr.c \
 	$(WCH)/StdPeriphDriver/CH59x_uart0.c \
@@ -100,7 +102,12 @@ SRC_QSTR += shared/readline/readline.c shared/runtime/pyexec.c
 # likewise deliberately NOT listed here -- confirmed root_pointers.h picks
 # up its MP_REGISTER_ROOT_POINTER() and qstr.i.last picks up its MP_QSTR_*
 # usage without any Makefile change.
-SRC_QSTR += pins.c machine_pin.c
+# machine_i2c.c (unlike machine_uart.c/modmachine.c) is a standalone
+# compiled source, not an INCLUDEFILE spliced into an already-SRC_QSTR'd
+# extmod/*.c -- see mpconfigport.h's I2C section for why. Its own MP_QSTR_*
+# usage (id/freq/sda/scl) needs to be listed explicitly, same as pins.c/
+# machine_pin.c below.
+SRC_QSTR += pins.c machine_pin.c machine_i2c.c
 
 SRC_S = $(WCH)/Startup/startup_CH592.S
 
