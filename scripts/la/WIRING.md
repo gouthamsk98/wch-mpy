@@ -4,21 +4,35 @@ One-page reference for wiring the fx2lafw-compatible 8-channel USB logic
 analyzer (`lsusb` 0925:3881) to the Poki/CH592 board for `scripts/la/*`.
 Print this page and keep it at the bench.
 
+The board only breaks out labeled connector headers (see silkscreen) --
+there is no direct header access to every chip pin. The map below gives
+both the silkscreen label a tester reads off the board AND the underlying
+chip pin the firmware/code refers to.
+
 ## Channel map
 
-| LA channel | Board pin | Signal                       |
-|------------|-----------|-------------------------------|
-| CH0 (D0)   | A12       | PWM (8-bit test)               |
-| CH1 (D1)   | A13       | SERVO1 / PWM (16-bit servo test)|
-| CH2 (D2)   | B14       | I2C SDA                        |
-| CH3 (D3)   | B15       | I2C SCL                        |
-| CH4 (D4)   | A5        | UART3 TX                       |
-| CH5 (D5)   | A4        | spare / RX                     |
-| CH6 (D6)   | A14       | WS2812 data                    |
-| GND        | GND       | common ground -- connect first |
+| LA channel | Silkscreen label  | Chip pin | Signal                             |
+|------------|-------------------|----------|-------------------------------------|
+| CH0 (D0)   | AIN1 (signal pin) | A12      | PWM (8-bit test)                    |
+| CH1 (D1)   | S1 (signal pin)   | A13      | SERVO1 / PWM (16-bit servo test)    |
+| CH2 (D2)   | SDA               | B14      | I2C SDA                             |
+| CH3 (D3)   | SCL               | B15      | I2C SCL                             |
+| CH4 (D4)   | C2                | A7       | UART2 TX (default pins, no remap)   |
+| CH5 (D5)   | T/SI              | A14      | WS2812 data / SPI MOSI              |
+| GND        | any `-` pin       | GND      | common ground -- connect first      |
 
-Connect GND before any signal channel. Leave unused LA channels (D7)
-unconnected.
+Notes:
+- **S1/S2 and AIN1/AIN2 are 3-pin `(-, +, signal)` groups** -- probe the
+  *signal* pin of each group (not the `-`/`+` power pins).
+- **C2 = UART2 TX, not UART3.** The original plan assumed UART3 on A5, but
+  a photo of the physical board (`resources/poki.jpeg`) confirms A5 is the
+  onboard status LED and is not broken out to any header. `C1` (chip pin
+  A6) is UART2 RX, if a test ever needs it; not used by the current suite.
+- Channel numbering above is contiguous (CH0-CH5); there is no CH6 in the
+  current plan (the WS2812 channel moved down to CH5 once the UART test
+  moved off the old CH4/A5 assignment).
+- Connect GND before any signal channel. Leave unused LA channels
+  (D6, D7) unconnected.
 
 ## sigrok / udev setup (one-time, per host)
 

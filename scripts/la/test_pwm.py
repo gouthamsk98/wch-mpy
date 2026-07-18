@@ -14,6 +14,7 @@ Runnable standalone (`python3 scripts/la/test_pwm.py`) and importable:
 
 Wiring: see scripts/la/WIRING.md (CH0 -> A12, CH1 -> A13/SERVO1, GND -> GND).
 """
+import shutil
 import statistics
 import sys
 import tempfile
@@ -71,6 +72,7 @@ def _test_8bit(board, sr_dir, results):
             "pwm = PWM(Pin('A12'), freq=1000, duty_u16=32768)\n"
         )
         sr_path = str(sr_dir / "pwm_8bit_a12.sr")
+        detail_prefix = f"sr={sr_path}"  # set before any op that can fail, so FAILs still show it
         rig.capture({"pwm_a12": PWM_CH0}, SAMPLE_RATE, 1.0, sr_path)
         board.exec("pwm.deinit()\n")
 
@@ -99,6 +101,7 @@ def _servo_point(board, sr_dir, results, tag, duty_u16, want_pulse_us, check_per
     try:
         board.exec(f"pwm.duty_u16({duty_u16})\n")
         sr_path = str(sr_dir / f"servo_{tag}.sr")
+        detail_prefix = f"sr={sr_path}"  # set before any op that can fail, so FAILs still show it
         rig.capture({"servo_a13": SERVO_CH1}, SAMPLE_RATE, 0.6, sr_path)  # ~30 cycles @ 50Hz
 
         edges = rig.edges(sr_path, SERVO_CH1)
@@ -153,21 +156,37 @@ def run(board, sr_dir=None):
     """Run all PWM/servo tests against an already-open rig.Board.
 
     Returns a list of (name, passed, detail) tuples, one per assertion.
+
+    If `sr_dir` is given, .sr files are written there and never deleted by
+    this function (caller owns cleanup). If `sr_dir` is None (e.g. Task 5's
+    run_all.py calling `run(board)` directly), a private temp dir is
+    created for this run: it is deleted automatically if every assertion
+    passed, but kept (and its path printed) if anything failed, so failure
+    evidence survives the call instead of being wiped by a
+    TemporaryDirectory context exit.
     """
+    owns_dir = sr_dir is None
+    d = Path(tempfile.mkdtemp(prefix="la_pwm_")) if owns_dir else Path(sr_dir)
+    d.mkdir(parents=True, exist_ok=True)
+
     results = []
-    with tempfile.TemporaryDirectory(prefix="la_pwm_") as tmp:
-        d = Path(sr_dir) if sr_dir else Path(tmp)
-        d.mkdir(parents=True, exist_ok=True)
-        _test_8bit(board, d, results)
-        _test_servo(board, d, results)
+    _test_8bit(board, d, results)
+    _test_servo(board, d, results)
+
+    if owns_dir:
+        if all(passed for _, passed, _ in results):
+            shutil.rmtree(d, ignore_errors=True)
+        else:
+            print(f".sr files kept for inspection: {d}")
+
     return results
 
 
 def main():
     board = rig.Board()
     try:
-        # Keep .sr files around (in the system temp dir) for post-mortem
-        # inspection instead of letting run()'s TemporaryDirectory clean up.
+        # Pass an explicit sr_dir so run() always keeps the .sr files here
+        # (pass or fail) for interactive post-mortem inspection.
         sr_dir = Path(tempfile.mkdtemp(prefix="la_pwm_"))
         results = run(board, sr_dir=sr_dir)
     finally:
