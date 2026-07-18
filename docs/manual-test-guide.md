@@ -144,11 +144,24 @@ PWM(Pin("SERVO2"), freq=2000)
 
 ```python
 pwm.deinit()
-PWM(Pin("SERVO1"), freq=50)
+servo = PWM(Pin("SERVO1"), freq=50, duty_u16=4915)  # 50 Hz, 1.5 ms pulse
+print(servo)
 ```
-**Expected:** `ValueError: PWM freq out of range (922-235294 Hz)` — hobby-servo
-frequencies (50 Hz) are below the current hardware range; 16-bit PWM mode for
-servos is a planned feature. This error is correct current behavior.
+**Expected:** the repr prints `PWM(A13, freq=50, duty_u16=4915)` (`SERVO1`
+resolves to pin A13; the repr always shows the underlying pin name) — no
+error. 50 Hz uses the chip's 16-bit PWM cycle mode (div=20, cycle=60000),
+which reaches down to 4 Hz; `SERVO1`/`SERVO2` are wired to channels that
+support it. See [examples.md §9](examples.md) for a full sweep.
+
+```python
+servo.deinit()
+PWM(Pin("SERVO1"), freq=2)
+```
+**Expected:** `ValueError: PWM freq out of range (4-235294 Hz)` — 2 Hz is
+below even 16-bit mode's floor (the smallest (div, cycle) pair that hits a
+target frequency without clamping lands at 4 Hz; anything below that starts
+drifting more than ~19% off the requested frequency, so it's rejected
+rather than silently producing a wrong signal).
 
 ## 9. UART
 
