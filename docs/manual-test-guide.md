@@ -291,6 +291,14 @@ and stack-use rows are informational and never fail the suite on their
 own). See `scripts/la/WIRING.md` for the channel map and one-time
 sigrok/udev setup.
 
+## Captured waveforms (reference)
+
+What correct output looks like, captured from a real board with the LA rig:
+`docs/waveforms/pwm_servo.png` (1 kHz PWM + microsecond-exact servo pulses) and
+`docs/waveforms/i2c_uart_ws2812.png` (I2C scan traffic, UART byte stream,
+WS2812 frame). Regenerate with the rig captures + matplotlib if hardware or
+firmware behavior changes.
+
 ## Crash report (only if something hangs or reboots by itself)
 
 If the board reboots on its own, or stops responding and then works after a
