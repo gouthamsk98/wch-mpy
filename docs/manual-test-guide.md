@@ -275,6 +275,22 @@ python3 scripts/blink_test.py A5 8       # blinks the status LED 8 s
 ```
 **Expected:** ends with `PASS`.
 
+### Automated LA verification (optional, needs a logic analyzer)
+
+For testers with an fx2lafw-compatible 8-channel USB logic analyzer wired
+per `scripts/la/WIRING.md`, the electrical test suite (PWM/servo timing,
+I2C bus decode, UART TX loopback decode, a WS2812 bit-timing diagnostic,
+and a stack-use report) runs unattended from a PC:
+
+```bash
+pip install pyserial          # once
+python3 scripts/la/run_all.py
+```
+**Expected:** a PASS/FAIL/INFO table, ending `OVERALL: PASS` (the WS2812
+and stack-use rows are informational and never fail the suite on their
+own). See `scripts/la/WIRING.md` for the channel map and one-time
+sigrok/udev setup.
+
 ## Crash report (only if something hangs or reboots by itself)
 
 If the board reboots on its own, or stops responding and then works after a
