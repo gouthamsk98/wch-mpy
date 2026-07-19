@@ -41,11 +41,7 @@ Notes:
   a photo of the physical board (`resources/poki.jpeg`) confirms A5 is the
   onboard status LED and is not broken out to any header. `C1` (chip pin
   A6) is UART2 RX, if a test ever needs it; not used by the current suite.
-- Channel numbering above is contiguous (CH0-CH5); there is no CH6 in the
-  current plan (the WS2812 channel moved down to CH5 once the UART test
-  moved off the old CH4/A5 assignment).
-- Connect GND before any signal channel. Leave unused LA channels
-  (D6, D7) unconnected.
+- Connect GND before any signal channel.
 
 ## sigrok / udev setup (one-time, per host)
 

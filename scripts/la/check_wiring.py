@@ -19,8 +19,8 @@ CHANNEL_MAP = [
     (1, "S1", "A13"),
     (2, "SDA", "B14"),
     (3, "SCL", "B15"),
-    (7, "C2", "A7"),
     (5, "T/SI", "A14"),
+    # C2/A7 (D7): header unprobeable at this bench (see WIRING.md) — excluded.
 ]
 
 TOGGLES = 20          # edges expected ~= 2 * TOGGLES

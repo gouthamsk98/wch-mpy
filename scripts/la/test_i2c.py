@@ -159,7 +159,7 @@ def run(board, sr_dir=None):
         stdout = _capture_armed(sr_path, board)
         detail_prefix = f"board_out={stdout!r} sr={sr_path}"
 
-        decode_text = rig.decode(sr_path, "i2c", {"scl": "D3", "sda": "D2"})
+        decode_text = rig.decode(sr_path, "i2c", {"scl": f"D{SCL_CH}", "sda": f"D{SDA_CH}"})
         has_start, addresses = _parse_i2c_decode(decode_text)
         detail_prefix = (
             f"board_out={stdout!r} probed_addrs={[hex(a) for a in addresses]} "

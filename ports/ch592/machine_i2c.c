@@ -296,8 +296,8 @@ static mp_obj_t mp_machine_i2c_make_new(const mp_obj_type_t *type, size_t n_args
     }
 
     mp_int_t freq = args[ARG_freq].u_int;
-    if (freq <= 0 || freq > I2C_MAX_FREQ) {
-        mp_raise_ValueError(MP_ERROR_TEXT("I2C freq out of range"));
+    if (freq < 10000 || freq > I2C_MAX_FREQ) {
+        mp_raise_ValueError(MP_ERROR_TEXT("I2C freq out of range (10000-400000)"));
     }
 
     machine_i2c_obj_bus0.freq = (uint32_t)freq;

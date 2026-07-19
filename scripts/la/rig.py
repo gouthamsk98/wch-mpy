@@ -291,8 +291,9 @@ def decode(sr_path, decoder, opts=None):
     """Run a sigrok protocol decoder over `sr_path`, return its text output.
 
     `decoder`: sigrok decoder id, e.g. "uart" or "i2c".
-    `opts`: dict of decoder options, e.g. {"rx": 4, "baudrate": 115200},
-    passed as `-P decoder:key=value:...`.
+    `opts`: dict of decoder options, e.g. {"rx": "D4", "baudrate": 115200},
+    passed as `-P decoder:key=value:...`. Channel values must be the "D<n>"
+    label string, not an int.
     """
     spec = decoder
     if opts:

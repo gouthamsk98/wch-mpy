@@ -19,7 +19,9 @@ already in main.c -- looked up *dynamically* via `nm -S` on the built
 firmware.elf (never hardcoded: the address is link-layout-dependent and
 the crash black box's own size could change independently of this test).
 If the symbol can't be found, or is too small for the 37-byte frame, the
-test is SKIPPED rather than failed.
+test is SKIPPED rather than failed. The test reuses crash_box RAM as the
+DMA buffer, which destroys any pending crash record — harvest crash reports
+before running this diagnostic.
 
 Runnable standalone (`python3 scripts/la/test_ws2812.py`) and importable:
 `run(board, sr_dir=None) -> list[tuple[name, passed, detail]]` for

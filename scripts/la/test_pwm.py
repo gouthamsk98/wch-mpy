@@ -73,24 +73,26 @@ def _test_8bit(board, sr_dir, results):
         )
         sr_path = str(sr_dir / "pwm_8bit_a12.sr")
         detail_prefix = f"sr={sr_path}"  # set before any op that can fail, so FAILs still show it
-        rig.capture({"pwm_b4": PWM_CH0}, SAMPLE_RATE, 1.0, sr_path)
-        board.exec("pwm.deinit()\n")
+        try:
+            rig.capture({"pwm_b4": PWM_CH0}, SAMPLE_RATE, 1.0, sr_path)
 
-        edges = rig.edges(sr_path, PWM_CH0)
-        period_s, high_s = _median_period_and_high(edges, SAMPLE_RATE_HZ, min_cycles=100)
-        period_us = period_s * 1e6
-        duty_pct = high_s / period_s * 100
-        detail_prefix = f"period={period_us:.2f}us duty={duty_pct:.2f}% sr={sr_path}"
+            edges = rig.edges(sr_path, PWM_CH0)
+            period_s, high_s = _median_period_and_high(edges, SAMPLE_RATE_HZ, min_cycles=100)
+            period_us = period_s * 1e6
+            duty_pct = high_s / period_s * 100
+            detail_prefix = f"period={period_us:.2f}us duty={duty_pct:.2f}% sr={sr_path}"
 
-        period_ok = abs(period_us - 1000) <= 1000 * 0.01
-        results.append(
-            ("pwm_8bit_period_1kHz", period_ok, f"{detail_prefix} (want 1000us +-1%)")
-        )
+            period_ok = abs(period_us - 1000) <= 1000 * 0.01
+            results.append(
+                ("pwm_8bit_period_1kHz", period_ok, f"{detail_prefix} (want 1000us +-1%)")
+            )
 
-        duty_ok = abs(duty_pct - 50) <= 2
-        results.append(
-            ("pwm_8bit_duty_50pct", duty_ok, f"{detail_prefix} (want 50% +-2%)")
-        )
+            duty_ok = abs(duty_pct - 50) <= 2
+            results.append(
+                ("pwm_8bit_duty_50pct", duty_ok, f"{detail_prefix} (want 50% +-2%)")
+            )
+        finally:
+            board.exec("pwm.deinit()\n")
     except Exception as e:
         results.append(("pwm_8bit_period_1kHz", False, f"EXCEPTION: {e} {detail_prefix}"))
         results.append(("pwm_8bit_duty_50pct", False, f"EXCEPTION: {e} {detail_prefix}"))

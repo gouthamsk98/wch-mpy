@@ -126,6 +126,9 @@ OBJ = $(PY_O)
 OBJ += $(addprefix $(BUILD)/, $(SRC_C:.c=.o))
 OBJ += $(addprefix $(BUILD)/, $(SRC_S:.S=.o))
 
+# Suppress -Woverflow for the vendored I2C driver (masks CCR to 12 bits).
+$(BUILD)/$(WCH)/StdPeriphDriver/CH59x_i2c.o: CFLAGS += -Wno-overflow
+
 all: $(BUILD)/firmware.elf $(BUILD)/firmware.hex
 
 $(BUILD)/firmware.elf: $(OBJ)
