@@ -11,6 +11,9 @@
 #define MICROPY_ENABLE_COMPILER     (1)
 
 #define MICROPY_ENABLE_GC                 (1)
+// Python-level gc module (gc.mem_free/collect) — off at ROM_LEVEL_MINIMUM,
+// needed for the phase-2 heap checkpoint and generally useful on 26 KB.
+#define MICROPY_PY_GC                     (1)
 #define MICROPY_HELPER_REPL               (1)
 #define MICROPY_KBD_EXCEPTION             (1)
 // Interactive niceties, off at ROM_LEVEL_MINIMUM but flash-cheap and RAM-free:
