@@ -33,9 +33,10 @@ symlink → your local install) and [`wchisp`](https://github.com/ch32-rs/wchisp
 
 ## Memory budget
 
-26 KB SRAM total: 14 KB MicroPython GC heap + 4 KB C stack + USB/UART buffers and
-bss. Current firmware: **RAM 23064 B (86.63%)**, flash 151 KB (33.6%). Every link
-prints the memory table (`--print-memory-usage`).
+26 KB SRAM total: linker-derived GC heap (everything between static data and the
+4 KB C stack — currently ~17.5 KB, `gc.mem_free()` ≈ 16960 after boot) with a
+16 KB floor asserted at link time. Flash ~157 KB (35%). Every link prints the
+memory table (`--print-memory-usage`).
 
 ## Using machine
 
@@ -64,6 +65,7 @@ Diagnostics: a hard fault stores mepc/ra/sp/stack in a reset-surviving black box
 - [x] Identify target MCU and SDK from reference project
 - [x] Define port goals and scope ([design spec](docs/superpowers/specs/2026-07-16-ch592-micropython-port-design.md))
 - [x] Phase 0: REPL over native USB CDC — verified on hardware
-- [x] Phase 1: `machine` (Pin/UART/PWM/ADC), `time`, frozen `boot.py`, raw REPL — verified on hardware ([spec](docs/superpowers/specs/2026-07-16-ch592-phase1-machine-design.md)); UART loopback still untested (needs a PA5↔PA4 jumper)
-- [ ] Phase 1.5 candidates: `Pin.irq`, WS2812/neopixel driver, USB RX back-pressure, I2C/SPI
+- [x] Phase 1: `machine` (Pin/UART/PWM/ADC), `time`, frozen `boot.py`, raw REPL — verified on hardware ([spec](docs/superpowers/specs/2026-07-16-ch592-phase1-machine-design.md))
+- [x] Phase 2: linker-derived heap (~17.9 KB, 16 KB link-asserted floor), servo PWM (4–235294 Hz, µs-exact), hardware `I2C(0)`, `gc` module, logic-analyzer test rig (`scripts/la/`, suite green on hardware) — ([spec](docs/superpowers/specs/2026-07-18-ch592-phase2-design.md))
+- [ ] Backlog: `Pin.irq`, WS2812/neopixel driver, USB RX back-pressure, SPI, I2C data-read verification vs a real device, I2C bus recovery
 - [ ] BLE support
