@@ -15,7 +15,7 @@ Copy-paste examples for the Poki board. Companion to the
 > **Build notes:** this firmware has **no floating point** (use integer math —
 > `time.sleep_ms(500)` not `time.sleep(0.5)`), no f-strings (use `%` or `+`),
 > and no `random` module (examples use `time.ticks_us()` for pseudo-randomness).
-> `input()` and `enumerate()` are available.
+> `input()`, `enumerate()`, and `gc` (`gc.mem_free()`) are available.
 
 ## Board aliases
 
@@ -31,7 +31,7 @@ Named pins from the Poki pin map — use these instead of raw pin numbers:
 | `ADC1`, `ADC2` | A12, B0 | ADC-capable connectors |
 | `IR` | A10 | IR receiver |
 | `C1`, `C2`, `D1`, `D2` | A6, A7, B13, A4 | general connectors |
-| `SDA`, `SCL` | B14, B15 | I2C pads (no I2C driver yet) |
+| `SDA`, `SCL` | B14, B15 | hardware `I2C(0)` (100 kHz default, 400 kHz max) |
 | `MISO`, `MOSI` | A15, A14 | SPI pads; MOSI feeds the WS2812 strip |
 
 ```python
@@ -192,6 +192,28 @@ Only `SERVO1`/`SERVO2` and the PWM-capable pins wired to CH_PWM4-CH_PWM9
 support 16-bit/servo-range frequencies (below 922 Hz) — see
 [manual test guide §8](manual-test-guide.md) for the full range and the
 two pins that don't.
+
+## 9b. I2C scan / OLED probe
+
+Hardware I2C on the SDA/SCL header pins (B14/B15). With nothing on the bus,
+`scan()` returns `[]`; with a device (e.g. an SSD1306 OLED) it returns the
+address(es).
+
+```python
+from machine import I2C
+i2c = I2C(0)                 # SDA=B14, SCL=B15, 100 kHz (freq=400000 for fast mode)
+print(i2c.scan())            # e.g. [60] if an SSD1306 (0x3C) is connected
+```
+
+Reading/writing a device register (device required):
+
+```python
+i2c.writeto(0x3C, b"\x00\xaf")            # SSD1306: command 0xAF = display on
+data = i2c.readfrom_mem(0x3C, 0x00, 1)     # read 1 byte from register 0
+```
+
+Errors are Pythonic: no device at the address raises `OSError(19)` (ENODEV);
+a stuck bus raises `OSError(110)` (ETIMEDOUT) within ~50 ms.
 
 ## 10. Motor 2 speed ramp ⚠️
 
