@@ -188,21 +188,30 @@ def capture(channels, samplerate, seconds, out_sr):
         "-o",
         out_sr,
     ]
-    try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    except FileNotFoundError:
-        raise RuntimeError("sigrok-cli not found on PATH (sudo apt install sigrok-cli)")
+    # Back-to-back captures can transiently fail with "Unable to claim USB
+    # interface" while the previous sigrok-cli's handle is still being
+    # released (observed live on fx2lafw clones). Retry a couple of times
+    # before treating it as real.
+    for claim_attempt in range(3):
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        except FileNotFoundError:
+            raise RuntimeError("sigrok-cli not found on PATH (sudo apt install sigrok-cli)")
 
-    join_timeout = seconds + CAPTURE_JOIN_MARGIN_S
-    try:
-        _stdout, stderr = proc.communicate(timeout=join_timeout)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        _stdout, stderr = proc.communicate()
-        raise RuntimeError(
-            f"sigrok-cli capture did not finish within {join_timeout}s: {' '.join(cmd)}\n"
-            f"stderr:\n{stderr}"
-        )
+        join_timeout = seconds + CAPTURE_JOIN_MARGIN_S
+        try:
+            _stdout, stderr = proc.communicate(timeout=join_timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            _stdout, stderr = proc.communicate()
+            raise RuntimeError(
+                f"sigrok-cli capture did not finish within {join_timeout}s: {' '.join(cmd)}\n"
+                f"stderr:\n{stderr}"
+            )
+        if proc.returncode != 0 and "claim" in stderr and claim_attempt < 2:
+            time.sleep(1.0)
+            continue
+        break
     if proc.returncode != 0:
         raise RuntimeError(
             f"sigrok-cli capture failed (exit {proc.returncode}): {' '.join(cmd)}\n"

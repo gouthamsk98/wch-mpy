@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Electrically verify machine.PWM on the CH592 port via the LA rig.
 
-Test A (8-bit mode): PWM(Pin("A12"), freq=1000, duty_u16=32768) on CH0.
+Test A (8-bit mode): PWM(Pin("B4"), freq=1000, duty_u16=32768) on CH0 (S2 header).
   Asserts period 1000 us +-1%, duty 50% +-2%, over >= 100 cycles.
 Test B (16-bit / servo mode): PWM(Pin("SERVO1"), freq=50, ...) on CH1.
   Asserts period 20 ms +-1%, pulse 1500 us +-10 us (duty_u16=4915), then
@@ -12,7 +12,7 @@ Runnable standalone (`python3 scripts/la/test_pwm.py`) and importable:
 `run(board) -> list[tuple[name, passed, detail]]` for scripts/la/run_all.py
 (Task 5) to call directly with an already-open rig.Board.
 
-Wiring: see scripts/la/WIRING.md (CH0 -> A12, CH1 -> A13/SERVO1, GND -> GND).
+Wiring: see scripts/la/WIRING.md (D6 -> B4/S2, D1 -> A13/S1, GND -> GND).
 """
 import shutil
 import statistics
@@ -26,7 +26,7 @@ import rig
 SAMPLE_RATE = "1MHz"
 SAMPLE_RATE_HZ = 1_000_000
 
-PWM_CH0 = 0  # A12
+PWM_CH0 = 6  # B4 (S2 header) on analyzer D6 — D0 wire found faulty at the bench; AIN1/A12 is analog-conditioned (no digital edges at its header)
 SERVO_CH1 = 1  # A13 / SERVO1
 
 
@@ -69,11 +69,11 @@ def _test_8bit(board, sr_dir, results):
     try:
         board.exec(
             "from machine import Pin, PWM\n"
-            "pwm = PWM(Pin('A12'), freq=1000, duty_u16=32768)\n"
+            "pwm = PWM(Pin('B4'), freq=1000, duty_u16=32768)\n"
         )
         sr_path = str(sr_dir / "pwm_8bit_a12.sr")
         detail_prefix = f"sr={sr_path}"  # set before any op that can fail, so FAILs still show it
-        rig.capture({"pwm_a12": PWM_CH0}, SAMPLE_RATE, 1.0, sr_path)
+        rig.capture({"pwm_b4": PWM_CH0}, SAMPLE_RATE, 1.0, sr_path)
         board.exec("pwm.deinit()\n")
 
         edges = rig.edges(sr_path, PWM_CH0)

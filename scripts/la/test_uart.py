@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Electrically verify machine.UART(2) on the CH592 port via the LA rig.
+"""Electrically verify machine.UART(0) (alternate pins) via the LA rig.
 
-Board: ``from machine import UART; u = UART(2); u.write(b"LA-RIG-0123456789"
-* 6)`` -- 102 bytes at 115200 8N1 on TX=A7 (silkscreen C2), captured on CH4.
+Board: ``UART(0, tx=Pin("A14"), rx=Pin("A15")); u.write(b"LA-RIG-0123456789"
+* 6)`` -- 102 bytes at 115200 8N1 on alt TX=A14 (silkscreen T/SI), captured on D5.
 This closes phase 1's untested loopback path: the recovered byte stream
 from sigrok's `uart` decoder must equal the sent pattern exactly.
 
 CORRECTION carried from the phase-2 wiring photo (resources/poki.jpeg):
 the original plan assumed UART3 on A5, but A5 turned out to be the onboard
-status LED with no header. The LA UART test uses **UART(2)**, TX=A7,
-silkscreen **C2**, LA channel **CH4** -- see scripts/la/WIRING.md. The
-status LED is unaffected by UART2 (it shares no pin with A7), so unlike
+status LED with no header. C2/A7 (UART2 TX) additionally proved
+unprobeable at this bench. The LA UART test therefore uses **UART(0) on
+its SFR alternate pins** (tx=A14 / silkscreen T/SI, rx=A15 / R-SO),
+captured on **D5** -- see scripts/la/WIRING.md. The status LED is
+unaffected, so unlike
 the manual-test-guide's UART3 test, no LED flicker is expected here.
 
 A UART write is a one-shot burst (102 bytes @ 115200 baud ~= 8.85 ms), so
@@ -22,7 +24,7 @@ Runnable standalone (`python3 scripts/la/test_uart.py`) and importable:
 `run(board, sr_dir=None) -> list[tuple[name, passed, detail]]` for
 scripts/la/run_all.py to call directly with an already-open rig.Board.
 
-Wiring: see scripts/la/WIRING.md (CH4 -> C2/A7, GND -> GND).
+Wiring: see scripts/la/WIRING.md (D5 -> T/SI/A14, GND -> GND).
 """
 import shutil
 import sys
@@ -35,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rig
 
 SAMPLE_RATE = "1MHz"
-UART_CH = 4  # A7 / silkscreen C2, UART2 TX
+UART_CH = 5  # A14 / silkscreen T/SI, UART0 alternate TX (shared with the WS2812 test channel; tests run sequentially and deinit)
 
 PATTERN = b"LA-RIG-0123456789" * 6  # 102 bytes
 
@@ -48,8 +50,8 @@ ARM_DELAY_S = 0.5
 CAPTURE_S = 1.0
 
 BOARD_CODE = (
-    "from machine import UART\n"
-    "u = UART(2)\n"
+    "from machine import UART, Pin\n"
+    "u = UART(0, tx=Pin('A14'), rx=Pin('A15'))\n"
     f"n = u.write({PATTERN!r})\n"
     "print(n)\n"
     "u.deinit()\n"
@@ -147,7 +149,7 @@ def run(board, sr_dir=None):
         stdout = _capture_armed(sr_path, board)
         detail_prefix = f"board_out={stdout!r} sr={sr_path}"
 
-        decode_text = rig.decode(sr_path, "uart", {"rx": "D4", "baudrate": 115200})
+        decode_text = rig.decode(sr_path, "uart", {"rx": f"D{UART_CH}", "baudrate": 115200})
         recovered = _parse_uart_decode(decode_text)
         detail_prefix = (
             f"board_out={stdout!r} recovered={len(recovered)}B/{len(PATTERN)}B sr={sr_path}"

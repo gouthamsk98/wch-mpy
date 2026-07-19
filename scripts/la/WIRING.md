@@ -13,13 +13,26 @@ chip pin the firmware/code refers to.
 
 | LA channel | Silkscreen label  | Chip pin | Signal                             |
 |------------|-------------------|----------|-------------------------------------|
-| CH0 (D0)   | AIN1 (signal pin) | A12      | PWM (8-bit test)                    |
-| CH1 (D1)   | S1 (signal pin)   | A13      | SERVO1 / PWM (16-bit servo test)    |
-| CH2 (D2)   | SDA               | B14      | I2C SDA                             |
-| CH3 (D3)   | SCL               | B15      | I2C SCL                             |
-| CH4 (D4)   | C2                | A7       | UART2 TX (default pins, no remap)   |
-| CH5 (D5)   | T/SI              | A14      | WS2812 data / SPI MOSI              |
-| GND        | any `-` pin       | GND      | common ground -- connect first      |
+| D1 (wire "CH2") | S1 (signal pin) | A13 | SERVO1 / PWM (16-bit servo test)    |
+| D2 (wire "CH3") | SDA             | B14 | I2C SDA                             |
+| D3 (wire "CH4") | SCL             | B15 | I2C SCL                             |
+| D5 (wire "CH6") | T/SI            | A14 | UART0-alt TX test + WS2812/SPI MOSI |
+| D6 (wire "CH7") | S2 (signal pin) | B4  | PWM (8-bit test)                    |
+| GND             | any `-` pin     | GND | common ground -- connect first      |
+
+Notes from the live bring-up (2026-07-19):
+- Analyzer jumper wires are silkscreened CH1..CH8 = sigrok D0..D7 (off by one).
+- The wires labeled CH1 and CH5 on this bench's analyzer were found dead —
+  retired; their functions moved to the CH7 wire (D6) and the shared T/SI
+  channel respectively.
+- The C2/A7 header never showed signals at this bench despite two wires and
+  the pin working via UART repr — unresolved; UART verification moved to
+  UART0's SFR-alternate TX on A14 (T/SI), which shares the WS2812 channel
+  (tests run sequentially and clean up after themselves).
+- AIN1/AIN2 are analog-conditioned and never pass digital edges — do not
+  use them for digital tests.
+- Run `python3 scripts/la/check_wiring.py` after any re-wiring; it toggles
+  each mapped pin and verifies the edges land on the right channel.
 
 Notes:
 - **S1/S2 and AIN1/AIN2 are 3-pin `(-, +, signal)` groups** -- probe the
@@ -69,3 +82,7 @@ common cause -- open a fresh terminal/login and retry).
 Flash the phase-2 firmware first (`hold BOOT, replug, make flash`), then
 confirm the REPL answers and `gc.mem_free() >= 16000` before wiring/running
 any LA test -- this hardware-confirms the phase-1/2 heap baseline.
+
+> **Why not AIN1/AIN2?** The analog connectors are conditioned (divider/buffer)
+> and do not pass 3.3 V digital edges to the header — verified empirically:
+> toggling A12/B0 shows no edges on any channel. Use S2 (B4) for digital PWM.

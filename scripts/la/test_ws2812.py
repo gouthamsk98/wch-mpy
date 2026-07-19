@@ -118,7 +118,11 @@ def _find_crash_box(elf_path):
     raise RuntimeError(f"crash_box symbol not found via `nm -S {elf_path}`")
 
 
-def _board_code(buf_addr, data):
+def _setup_code(buf_addr, data):
+    """Everything except the DMA go: pin, SPI0 config, buffer fill. Sent
+    BEFORE the capture is armed (long code = slow chunked transmit; the
+    one-shot frame must fire inside the capture window, so only the tiny
+    trigger below runs after arming)."""
     data_literal = repr(bytes(data))
     return (
         "from machine import Pin, mem8, mem16\n"
@@ -136,6 +140,14 @@ def _board_code(buf_addr, data):
         f"mem16[{_R16_SPI0_DMA_BEG}] = BUF & 0xFFFF\n"
         f"mem16[{_R16_SPI0_DMA_END}] = (BUF + len(data)) & 0xFFFF\n"
         f"mem16[{_R16_SPI0_TOTAL_CNT}] = len(data)\n"
+        "print('ws2812-armed', len(data))\n"
+    )
+
+
+def _trigger_code():
+    """DMA go + completion poll only -- short enough to transmit in one
+    chunk, so the frame fires promptly inside the capture window."""
+    return (
         f"mem8[{_R8_SPI0_INT_FLAG}] = 0x09\n"
         f"mem8[{_R8_SPI0_CTRL_CFG}] |= 0x01\n"
         "t0 = time.ticks_ms()\n"
@@ -143,7 +155,12 @@ def _board_code(buf_addr, data):
         "    if time.ticks_diff(time.ticks_ms(), t0) > 200:\n"
         "        break\n"
         f"mem8[{_R8_SPI0_CTRL_CFG}] &= 0xFE\n"
-        "print('ws2812-sent', len(data))\n"
+        # Release A14: clear SPI0 FIFO/count and drop MOSI/SCK output
+        # enables, else SPI0 keeps owning the pin (survives soft reset)
+        # and breaks any later use of A14 (UART0-alt TX, GPIO).
+        f"mem8[{_R8_SPI0_CTRL_MOD}] = 0x02\n"
+        f"mem8[{_R8_SPI0_CTRL_MOD}] = 0x00\n"
+        "print('ws2812-sent')\n"
     )
 
 
@@ -232,9 +249,9 @@ def run(board, sr_dir=None):
         return result
 
     sr_path = str(d / "ws2812_red.sr")
-    code = _board_code(addr, frame)
     try:
-        stdout = _capture_armed(sr_path, board, code)
+        setup_out = board.exec(_setup_code(addr, frame))
+        stdout = setup_out.strip() + " | " + _capture_armed(sr_path, board, _trigger_code())
         report = _high_time_report(sr_path)
         detail = f"board_out={stdout!r} buf=0x{addr:08x} frame={len(frame)}B sr={sr_path} :: {report}"
     except Exception as e:
