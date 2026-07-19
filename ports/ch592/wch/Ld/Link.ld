@@ -181,12 +181,14 @@ SECTIONS
 	
     .stack ORIGIN(RAM) + LENGTH(RAM) - __stack_size :
     {
-        PROVIDE( _heap_end = . );   
+        PROVIDE( _heap_end = . );
         . = ALIGN(4);
         PROVIDE(_susrstack = . );
         . = . + __stack_size;
         PROVIDE( _eusrstack = .);
-    } >RAM 
+    } >RAM
+
+	ASSERT( _heap_end - _end >= 16K, "GC heap below 16 KB floor -- static RAM grew too much" )
 }
 
 

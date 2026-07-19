@@ -56,8 +56,58 @@
 // storage) used both to bounds-check requests and to report the achievable
 // range in the ValueError message.
 #define PWM_FREQ_MAX (FREQ_SYS / PWM_CYCLE)          // d=1   -> 235294 Hz
-#define PWM_FREQ_MIN (FREQ_SYS / (255 * PWM_CYCLE))  // d=255 ->    922 Hz
+#define PWM_FREQ_MIN (FREQ_SYS / (255 * PWM_CYCLE))  // d=255 ->    922 Hz -- also the
+                                                       // 8-bit/16-bit mode cutover: freq
+                                                       // >= PWM_FREQ_MIN uses the existing
+                                                       // Cycle_255 8-bit path above, freq <
+                                                       // PWM_FREQ_MIN uses the 16-bit path
+                                                       // added by task 2 below.
 #define PWM_FREQ_DEFAULT (1000)                       // brief: PWM(pin, freq=1000, duty_u16=0)
+
+// --- Task 2: 16-bit mode (servo frequencies) ------------------------------
+//
+// PWMX_16bit_CycleCfg(uint16_t)/PWMX_16bit_ACTOUT() (CH59x_pwm.h) give the
+// block a 16-bit period register (R32_PWM_REG_CYCLE) instead of the fixed
+// 255-tick 8-bit one, reached with the same R8_PWM_CLOCK_DIV divider used
+// above -- freq = FREQ_SYS / (div * cycle) with div in [1,255] (same
+// register as the 8-bit path) and cycle in [1,65535] now a *runtime* value
+// instead of the compile-time constant PWM_CYCLE. This is what makes 4 Hz
+// (a 250 ms period -- hobby-servo range) reachable: PWM_CYCLE=255 can't get
+// below 922 Hz (PWM_FREQ_MIN above) no matter what div is chosen.
+//
+// PWM_FREQ_MIN_16BIT (4 Hz): the smallest freq where a valid (div, cycle)
+// pair exists without clamping. Requesting freq=3 forces div to clamp at
+// 255 (its 8-bit register ceiling) and cycle to clamp at 65535 (its 16-bit
+// register ceiling), giving an achieved freq of FREQ_SYS/(255*65535) =
+// 60000000/16711425 = 3.59 Hz -- a >19% error off the request. freq=4 needs
+// div=229 (see pwm_program_freq's worked comment), well under the div
+// ceiling, so it lands within normal rounding error. ceil(FREQ_SYS /
+// (255*65535)) = ceil(3.5904) = 4 is the exact boundary; hardcoded rather
+// than computed since it's an integer-division-based ceiling of two other
+// macros and GCC won't fold that into a single preprocessor constant
+// cleanly without a helper macro that would cost more flash than it saves.
+#define PWM_FREQ_MIN_16BIT (4)
+#define PWM_16BIT_CYCLE_MAX (65535)
+
+// --- DEVIATION from task-2-brief.md: CH_PWM10/CH_PWM11 have no 16-bit mode
+//
+// CH59x_pwm.c's PWMX_16bit_ACTOUT() loops `for (i = 0; i < 6; i++)` over
+// the channel bitmask -- it only ever touches CH_PWM4..CH_PWM9 (bits 0-5).
+// CH_PWM10/CH_PWM11 (bits 6-7, pins.c: PB14/PB23) have no R16_PWMx_DATA
+// register at all (CH59x_pwm.h only declares R16_PWM4_DATA/R16_PWM8_DATA
+// base pointers, indexed 0-3 and 0-1 respectively -- 6 words, not 8), so a
+// 16-bit ACTOUT call for those channels would still set their
+// R8_PWM_OUT_EN bit (unconditional in the SDK function) while writing no
+// duty register at all, driving a stale/undefined pulse width. The
+// resources/project/sdk/api/ch_pwm.c reference (read-only) confirms this
+// independently: its own pwm16_channel_map[] maps GPIO_Pin_14/23 to
+// CH_PWM_NC, i.e. the SDK's own higher-level wrapper never offers 16-bit
+// mode on those two pins either. The brief didn't call this out, but the
+// task preamble says SDK/header behavior wins over brief text -- so
+// mp_machine_pwm_freq_set() below rejects 16-bit-range freq requests on
+// these two channels with a clear ValueError instead of silently producing
+// a broken servo signal.
+#define PWM_16BIT_CH_MASK (CH_PWM4 | CH_PWM5 | CH_PWM6 | CH_PWM7 | CH_PWM8 | CH_PWM9)
 
 /******************************************************************************/
 // MicroPython bindings for machine.PWM
@@ -85,54 +135,197 @@ typedef struct _machine_pwm_obj_t {
 static uint32_t pwm_block_freq;
 static uint8_t pwm_active_mask;
 
-// Program the shared divider + cycle length for `freq` Hz, rounding
-// R8_PWM_CLOCK_DIV to the nearest integer divider and rejecting anything
-// outside [PWM_FREQ_MIN, PWM_FREQ_MAX]. Does NOT check the block-global
-// sharing rule -- callers (freq_set, init_helper) do that first.
-static void pwm_program_freq(mp_int_t freq) {
-    if (freq <= 0 || freq > PWM_FREQ_MAX) {
+// Task 2 additions (4 B measured after compiler alignment/packing -- 1 B
+// bool + 1 B pad + 2 B uint16_t -- well under the original 8 B static
+// budget):
+// pwm_block_16bit: which cycle-length mode (PWMX_CycleCfg's fixed 255-tick
+// 8-bit mode, or PWMX_16bit_CycleCfg's runtime-length 16-bit mode) is
+// currently programmed into the shared R8_PWM_CONFIG mode bits.
+// pwm_block_cycle: the *actual* tick count of one PWM period in whichever
+// mode is active -- always PWM_CYCLE (255) in 8-bit mode, or the last
+// value passed to PWMX_16bit_CycleCfg() in 16-bit mode. duty scaling
+// (pwm_duty_u16_to_hw) targets this instead of the compile-time PWM_CYCLE
+// so both modes share one duty code path.
+static bool pwm_block_16bit;
+static uint16_t pwm_block_cycle;
+
+// Fix-round-1 addition (16 B, explicitly authorized by code review since
+// correctness requires it -- see pwm_relatch_duties() below for why a
+// per-channel duty_u16 table, not just self->duty_u16 on the calling
+// channel's object, is unavoidable here): last-applied duty_u16 for each
+// of the 8 possible PWMX channels, indexed by pwm_ch_index(ch) (0=CH_PWM4
+// .. 7=CH_PWM11). machine_pwm_obj_t already stores duty_u16 per-object,
+// but the block-global freq-change path (mp_machine_pwm_freq_set) has no
+// way to reach *other* channels' Python objects to re-read theirs -- this
+// port keeps no registry of live PWM objects (unlike, say, machine_uart.c's
+// GC-root table, which exists for a different reason: surviving Ctrl-D,
+// not cross-object lookup) -- so a small plain-value side table is the
+// cheapest correct fix, and (being plain uint16_t, not object pointers) it
+// needs no GC-root wiring the way a live-object table would.
+static uint16_t pwm_ch_duty_u16[8];
+
+// self->ch (machine_pwm_obj_t.ch, pins.c's pwm_ch column) is always a
+// single bit -- CH_PWM4=0x01 (idx 0) .. CH_PWM11=0x80 (idx 7) -- so
+// __builtin_ctz gives the pwm_ch_duty_u16[] index directly. Never called
+// with ch==0 (every caller passes an active channel's own bit or a bit
+// drawn from pwm_active_mask, both always nonzero).
+static inline uint8_t pwm_ch_index(uint8_t ch) {
+    return (uint8_t)__builtin_ctz(ch);
+}
+
+// Program the shared divider + cycle length for `freq` Hz. Does NOT check
+// the block-global sharing rule (callers do that first) or per-channel
+// 16-bit capability (caller passes `ch` so this function can, right before
+// committing to the 16-bit branch -- see PWM_16BIT_CH_MASK's deviation
+// note above).
+//
+// freq >= PWM_FREQ_MIN (922): unchanged 8-bit path -- round
+// R8_PWM_CLOCK_DIV to the nearest divider for a fixed 255-tick period.
+//
+// freq < PWM_FREQ_MIN: 16-bit path. div is chosen as the *smallest*
+// divider (ceiling, not nearest-round) for which a 65535-tick period still
+// reaches down to `freq` -- ceil(FREQ_SYS / (freq * 65535)) -- because a
+// smaller div leaves more of the 16-bit cycle register's range to express
+// the target period exactly (a larger div would round more coarsely once
+// cycle is recomputed from it below). cycle is then the exact period
+// length for that div, floored and clamped to the 16-bit register's
+// [1, 65535] range. Worked boundary example (freq=4 Hz): div =
+// ceil(60000000 / (4*65535)) = ceil(228.87) = 229; cycle =
+// 60000000/(4*229) = floor(65502.18) = 65502 -- both in range, no
+// clamping needed, achieved freq = 60000000/(229*65502) = 4.00001 Hz.
+//
+// freq=50 is special-cased to the SDK reference recipe's exact numbers
+// (resources/project/sdk/api/ch_pwm.c:pwm_servo_enable, div=20,
+// cycle=60000) instead of the general formula's div=19/cycle=63157 pair --
+// both are valid, equally-accurate divider choices for 50 Hz (60000000/
+// (19*63157)=49.997 vs 60000000/(20*60000)=50.000 exactly), but matching
+// the SDK's own canonical servo numbers removes any doubt when this is
+// checked against a datasheet or another vendor example.
+static void pwm_program_freq(mp_int_t freq, uint8_t ch) {
+    if (freq < PWM_FREQ_MIN_16BIT || freq > PWM_FREQ_MAX) {
         mp_raise_msg_varg(&mp_type_ValueError,
             MP_ERROR_TEXT("PWM freq out of range (%u-%u Hz)"),
-            (unsigned)PWM_FREQ_MIN, (unsigned)PWM_FREQ_MAX);
+            (unsigned)PWM_FREQ_MIN_16BIT, (unsigned)PWM_FREQ_MAX);
     }
-    // freq is bounds-checked against PWM_FREQ_MAX above before this
-    // multiply, so denom (<= FREQ_SYS) can't overflow a uint32_t.
-    uint32_t denom = (uint32_t)freq * PWM_CYCLE;
-    uint32_t d = (FREQ_SYS + denom / 2) / denom; // round to nearest divider
-    if (d < 1) {
-        d = 1;
+    if (freq >= PWM_FREQ_MIN) {
+        // freq is bounds-checked against PWM_FREQ_MAX above before this
+        // multiply, so denom (<= FREQ_SYS) can't overflow a uint32_t.
+        uint32_t denom = (uint32_t)freq * PWM_CYCLE;
+        uint32_t d = (FREQ_SYS + denom / 2) / denom; // round to nearest divider
+        if (d < 1) {
+            d = 1;
+        }
+        if (d > 255) {
+            d = 255; // unreachable given the PWM_FREQ_MIN floor above; kept as a hard clamp
+        }
+        PWMX_CLKCfg((uint8_t)d);
+        PWMX_CycleCfg(PWMX_Cycle_255);
+        pwm_block_16bit = false;
+        pwm_block_cycle = PWM_CYCLE;
+    } else {
+        if ((ch & ~PWM_16BIT_CH_MASK) != 0) {
+            mp_raise_ValueError(MP_ERROR_TEXT("PWM 16-bit mode (freq<922Hz) not supported on this pin"));
+        }
+        uint32_t d, cycle;
+        if (freq == 50) {
+            d = 20;
+            cycle = 60000; // SDK canonical servo numbers -- see comment above
+        } else {
+            uint32_t denom16 = (uint32_t)freq * 65535u;
+            d = (FREQ_SYS + denom16 - 1) / denom16; // ceil
+            if (d < 1) {
+                d = 1;
+            }
+            if (d > 255) {
+                d = 255;
+            }
+            cycle = FREQ_SYS / ((uint32_t)freq * d); // floor
+            if (cycle < 1) {
+                cycle = 1;
+            }
+            if (cycle > PWM_16BIT_CYCLE_MAX) {
+                cycle = PWM_16BIT_CYCLE_MAX;
+            }
+        }
+        PWMX_CLKCfg((uint8_t)d);
+        PWMX_16bit_CycleCfg((uint16_t)cycle);
+        pwm_block_16bit = true;
+        pwm_block_cycle = (uint16_t)cycle;
     }
-    if (d > 255) {
-        mp_raise_msg_varg(&mp_type_ValueError,
-            MP_ERROR_TEXT("PWM freq out of range (%u-%u Hz)"),
-            (unsigned)PWM_FREQ_MIN, (unsigned)PWM_FREQ_MAX);
-    }
-    PWMX_CLKCfg((uint8_t)d);
-    PWMX_CycleCfg(PWMX_Cycle_255);
     pwm_block_freq = (uint32_t)freq;
 }
 
-// duty_u16 (0-65535) -> hardware duty register (0-PWM_CYCLE), rounded to
-// nearest. 0 -> 0 (register min, genuinely fully off) and 65535 -> 255
-// (register max == PWM_CYCLE, genuinely fully on) fall out of the rounding
-// formula exactly, with no separate endpoint special-casing needed:
-//   hw = floor((duty_u16 * 255 + 32767) / 65535)
-//   duty_u16=0:     (0     + 32767) / 65535 = 0
-//   duty_u16=65535: (16711425+32767) / 65535 = 16744192/65535 = 255 (floor)
-static uint8_t pwm_duty_u16_to_hw(mp_int_t duty_u16) {
+// duty_u16 (0-65535) -> hardware duty register (0-pwm_block_cycle), rounded
+// to nearest, targeting whichever cycle length the active mode programmed
+// (255 fixed in 8-bit mode, up to 65535 runtime in 16-bit mode). 0 -> 0
+// (register min, genuinely fully off) and 65535 -> pwm_block_cycle
+// (register max, genuinely fully on) fall out of the rounding formula
+// exactly for *any* cycle length, with no separate endpoint special-casing
+// needed: duty_u16 * cycle is an exact multiple of 65535 when
+// duty_u16=65535 (factors out to cycle exactly), so the + 32767 rounding
+// term never pushes the floor past it; duty_u16=0 trivially gives 0.
+static uint16_t pwm_duty_u16_to_hw(mp_int_t duty_u16) {
     if (duty_u16 < 0) {
         duty_u16 = 0;
     } else if (duty_u16 > 65535) {
         duty_u16 = 65535;
     }
-    return (uint8_t)(((uint32_t)duty_u16 * PWM_CYCLE + 32767u) / 65535u);
+    uint32_t cycle = pwm_block_16bit ? pwm_block_cycle : PWM_CYCLE;
+    return (uint16_t)(((uint32_t)duty_u16 * cycle + 32767u) / 65535u);
 }
 
 static void pwm_apply_duty(machine_pwm_obj_t *self, uint16_t duty_u16) {
-    uint8_t hw = pwm_duty_u16_to_hw(duty_u16);
-    PWMX_ACTOUT(self->ch, hw, High_Level, ENABLE);
+    uint16_t hw = pwm_duty_u16_to_hw(duty_u16);
+    if (pwm_block_16bit) {
+        PWMX_16bit_ACTOUT(self->ch, hw, High_Level, ENABLE);
+    } else {
+        PWMX_ACTOUT(self->ch, (uint8_t)hw, High_Level, ENABLE);
+    }
     pwm_active_mask |= self->ch;
+    pwm_ch_duty_u16[pwm_ch_index(self->ch)] = duty_u16;
     self->duty_u16 = duty_u16;
+}
+
+// Fix-round-1: re-latch every currently-active channel's raw hw duty
+// register from its last-known duty_u16 (pwm_ch_duty_u16[]), targeting
+// whichever cycle length pwm_program_freq() just programmed.
+//
+// Why this is needed: the PWMX block's cycle length is shared by all 8
+// channels (this whole file's premise -- "one hardware frequency for the
+// whole block"). pwm_duty_u16_to_hw() converts a logical duty_u16 into a
+// raw tick count *at the cycle length active at the moment of the call* --
+// so a channel's raw register keeps whatever tick count it was last
+// written with even after a *different* channel's freq() call reprograms
+// the shared cycle length underneath it. In 8-bit mode this was
+// unobservable (cycle is always the fixed 255, so it never actually
+// changes), which is exactly why the original task-2 patch missed it --
+// but 16-bit mode's cycle is a runtime value that differs per frequency,
+// so it broke silently there. Concrete repro traced in task-2-report.md's
+// "Fix round 1" section: PWM(SERVO1, freq=50, duty_u16=32768) writes
+// hw=30000 (cycle 60000); a later SERVO1.freq(60) reprograms cycle to
+// 62500 with no relatch, leaving the stale hw=30000 sitting at 48% of the
+// new period instead of 50%, while duty_u16() still (correctly, per its
+// own contract) reports the unchanged logical value 32768 -- the drift is
+// entirely in the raw register, invisible to Python-level state.
+//
+// Called unconditionally after every successful pwm_program_freq() call,
+// not just when the cycle length actually changed -- the loop is at most
+// 8 register writes gated by pwm_active_mask (usually 0-2 in practice),
+// so unconditional is simpler and cannot be wrong, only occasionally
+// redundant.
+static void pwm_relatch_duties(void) {
+    for (uint8_t idx = 0; idx < 8; idx++) {
+        uint8_t bit = (uint8_t)(1u << idx);
+        if ((pwm_active_mask & bit) == 0) {
+            continue;
+        }
+        uint16_t hw = pwm_duty_u16_to_hw(pwm_ch_duty_u16[idx]);
+        if (pwm_block_16bit) {
+            PWMX_16bit_ACTOUT(bit, hw, High_Level, ENABLE);
+        } else {
+            PWMX_ACTOUT(bit, (uint8_t)hw, High_Level, ENABLE);
+        }
+    }
 }
 
 static void mp_machine_pwm_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t kind) {
@@ -150,7 +343,11 @@ static void mp_machine_pwm_freq_set(machine_pwm_obj_t *self, mp_int_t freq) {
     if ((pwm_active_mask & ~self->ch) != 0 && (mp_uint_t)freq != pwm_block_freq) {
         mp_raise_ValueError(MP_ERROR_TEXT("PWM freq is shared; deinit other channels first"));
     }
-    pwm_program_freq(freq);
+    pwm_program_freq(freq, self->ch);
+    // Re-latch every active channel's raw duty register for the
+    // (possibly new) cycle length -- see pwm_relatch_duties()'s comment
+    // for why this is required even when self is the only active channel.
+    pwm_relatch_duties();
 }
 
 static mp_obj_t mp_machine_pwm_freq_get(machine_pwm_obj_t *self) {
@@ -174,9 +371,10 @@ static void mp_machine_pwm_duty_set_u16(machine_pwm_obj_t *self, mp_int_t duty_u
 // v1.28.0 extmod scaffolding actually read for this task has no such knob,
 // so it must be implemented; see task-5b-report.md. Derived from the
 // current shared block frequency (period_ns = 1e9 / pwm_block_freq); with
-// freq in [922, 235294] Hz, period_ns fits comfortably in 32 bits (max
-// ~1.08 ms), so this stays in 64-bit intermediates only to avoid overflow
-// in the multiply, never needing a bignum result object.
+// freq in [4, 235294] Hz (task 2 extended the floor from 922 down to 4 for
+// 16-bit/servo mode), period_ns ranges up to 250 ms (freq=4), still well
+// inside 32 bits, so this stays in 64-bit intermediates only to avoid
+// overflow in the multiply, never needing a bignum result object.
 static mp_obj_t mp_machine_pwm_duty_get_ns(machine_pwm_obj_t *self) {
     if (pwm_block_freq == 0) {
         return MP_OBJ_NEW_SMALL_INT(0);
@@ -277,8 +475,11 @@ static mp_obj_t mp_machine_pwm_make_new(const mp_obj_type_t *type, size_t n_args
 static void mp_machine_pwm_deinit(machine_pwm_obj_t *self) {
     PWMX_ACTOUT(self->ch, 0, High_Level, DISABLE);
     pwm_active_mask &= ~self->ch;
+    pwm_ch_duty_u16[pwm_ch_index(self->ch)] = 0;
     if (pwm_active_mask == 0) {
         pwm_block_freq = 0;
+        pwm_block_16bit = false;
+        pwm_block_cycle = 0;
     }
 }
 
@@ -286,18 +487,25 @@ static void mp_machine_pwm_deinit(machine_pwm_obj_t *self) {
 // next gc_init() -- same ordering intent as machine_uart_deinit_all()
 // (silence hardware and reset the block-global software state before the
 // heap it might otherwise seem to reference gets reused), except PWM needs
-// no GC-root table: pwm_active_mask/pwm_block_freq are the only state that
-// must not survive Ctrl-D (the hardware channels would otherwise keep
-// driving pins with the previous session's frequency/duty), and both are
-// plain file-scope statics already reachable here without a pointer table.
-// Writing R8_PWM_OUT_EN = 0 directly (rather than looping PWMX_ACTOUT() per
-// active bit) disables every channel's output in one register write --
-// CH59x_pwm.c's own PWMX_ACTOUT(..., DISABLE) does exactly
-// `R8_PWM_OUT_EN &= ~(ch)` per channel, so clearing the whole register is
-// equivalent and unconditionally correct even if pwm_active_mask were ever
-// out of sync with the hardware.
+// no GC-root table: pwm_active_mask/pwm_block_freq/pwm_ch_duty_u16 are the
+// only state that must not survive Ctrl-D (the hardware channels would
+// otherwise keep driving pins with the previous session's frequency/duty),
+// and all are plain file-scope statics (pwm_ch_duty_u16 holds raw uint16_t
+// values, not object pointers, so it needs no GC-root wiring either)
+// already reachable here without a pointer table. Writing R8_PWM_OUT_EN = 0
+// directly (rather than looping PWMX_ACTOUT() per active bit) disables
+// every channel's output in one register write -- CH59x_pwm.c's own
+// PWMX_ACTOUT(..., DISABLE) does exactly `R8_PWM_OUT_EN &= ~(ch)` per
+// channel, so clearing the whole register is equivalent and
+// unconditionally correct even if pwm_active_mask were ever out of sync
+// with the hardware.
 void machine_pwm_deinit_all(void) {
     R8_PWM_OUT_EN = 0;
     pwm_active_mask = 0;
     pwm_block_freq = 0;
+    pwm_block_16bit = false;
+    pwm_block_cycle = 0;
+    for (uint8_t idx = 0; idx < 8; idx++) {
+        pwm_ch_duty_u16[idx] = 0;
+    }
 }

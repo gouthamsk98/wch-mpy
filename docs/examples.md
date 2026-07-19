@@ -156,18 +156,42 @@ while True:
     time.sleep_ms(500)
 ```
 
-## 9. Servo — not supported yet
+## 9. Servo sweep
 
-Hobby servos need a 50 Hz PWM signal, but the current firmware's PWM runs
-922 Hz - 235 kHz (8-bit cycle mode). 50 Hz needs the chip's 16-bit PWM cycle
-mode, which is planned but not implemented yet. Until then:
+Hobby servos need a 50 Hz PWM signal (20 ms period) with the pulse width
+somewhere in roughly 1.0-2.0 ms encoding the target angle. The PWM driver's
+16-bit cycle mode reaches down to 4 Hz, so 50 Hz just works — pass
+`freq=50` and a `duty_u16` computed from the desired pulse width in
+microseconds: `duty_u16 = pulse_us * 65535 // 20000` (20000 = the 20 ms
+period in microseconds). 1.5 ms (neutral/center for most servos) is
+`1500 * 65535 // 20000` = `4915`.
 
 ```python
 from machine import Pin, PWM
-PWM(Pin("SERVO1"), freq=50)
+import time
+
+PERIOD_US = 20000  # 20 ms = 50 Hz
+
+def pulse_duty(pulse_us):
+    return pulse_us * 65535 // PERIOD_US
+
+servo = PWM(Pin("SERVO1"), freq=50, duty_u16=pulse_duty(1500))
+time.sleep_ms(500)
+
+# Sweep the pulse width 1.0 ms -> 2.0 ms and back, 50 us at a time.
+while True:
+    for pulse_us in range(1000, 2001, 50):
+        servo.duty_u16(pulse_duty(pulse_us))
+        time.sleep_ms(20)
+    for pulse_us in range(2000, 999, -50):
+        servo.duty_u16(pulse_duty(pulse_us))
+        time.sleep_ms(20)
 ```
-**Expected (current firmware):** `ValueError: PWM freq out of range (922-235294 Hz)`
-— this error is correct behavior, not a bug.
+
+Only `SERVO1`/`SERVO2` and the PWM-capable pins wired to CH_PWM4-CH_PWM9
+support 16-bit/servo-range frequencies (below 922 Hz) — see
+[manual test guide §8](manual-test-guide.md) for the full range and the
+two pins that don't.
 
 ## 10. Motor 2 speed ramp ⚠️
 

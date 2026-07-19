@@ -11,6 +11,9 @@
 #define MICROPY_ENABLE_COMPILER     (1)
 
 #define MICROPY_ENABLE_GC                 (1)
+// Python-level gc module (gc.mem_free/collect) — off at ROM_LEVEL_MINIMUM,
+// needed for the phase-2 heap checkpoint and generally useful on 26 KB.
+#define MICROPY_PY_GC                     (1)
 #define MICROPY_HELPER_REPL               (1)
 #define MICROPY_KBD_EXCEPTION             (1)
 // Interactive niceties, off at ROM_LEVEL_MINIMUM but flash-cheap and RAM-free:
@@ -95,6 +98,15 @@
 // task-6-brief.md's own fallback, ADC is pin-only).
 #define MICROPY_PY_MACHINE_ADC              (1)
 #define MICROPY_PY_MACHINE_ADC_INCLUDEFILE  "ports/ch592/machine_adc.c"
+
+// machine.I2C(0) on SDA=B14/SCL=B15 (task-3 of the Phase 2 plan). No
+// MICROPY_PY_MACHINE_I2C_INCLUDEFILE macro exists in this v1.28.0 tree --
+// unlike UART/PWM/ADC, extmod/machine_i2c.c is compiled directly by
+// extmod.mk whenever MICROPY_PY_MACHINE_I2C is set. ports/ch592/machine_i2c.c
+// is a standalone port source (added to Makefile's SRC_C/SRC_QSTR), same
+// pattern as ports/samd/machine_i2c.c. See machine_i2c.c's header comment
+// and task-3-report.md for the full deviation trail.
+#define MICROPY_PY_MACHINE_I2C              (1)
 
 // type definitions for the specific machine
 

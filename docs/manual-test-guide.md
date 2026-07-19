@@ -144,11 +144,39 @@ PWM(Pin("SERVO2"), freq=2000)
 
 ```python
 pwm.deinit()
-PWM(Pin("SERVO1"), freq=50)
+servo = PWM(Pin("SERVO1"), freq=50, duty_u16=4915)  # 50 Hz, 1.5 ms pulse
+print(servo)
 ```
-**Expected:** `ValueError: PWM freq out of range (922-235294 Hz)` — hobby-servo
-frequencies (50 Hz) are below the current hardware range; 16-bit PWM mode for
-servos is a planned feature. This error is correct current behavior.
+**Expected:** the repr prints `PWM(A13, freq=50, duty_u16=4915)` (`SERVO1`
+resolves to pin A13; the repr always shows the underlying pin name) — no
+error. 50 Hz uses the chip's 16-bit PWM cycle mode (div=20, cycle=60000),
+which reaches down to 4 Hz; `SERVO1`/`SERVO2` are wired to channels that
+support it. See [examples.md §9](examples.md) for a full sweep.
+
+```python
+servo.deinit()
+PWM(Pin("SERVO1"), freq=2)
+```
+**Expected:** `ValueError: PWM freq out of range (4-235294 Hz)` — 2 Hz is
+below even 16-bit mode's floor (the smallest (div, cycle) pair that hits a
+target frequency without clamping lands at 4 Hz; anything below that starts
+drifting more than ~19% off the requested frequency, so it's rejected
+rather than silently producing a wrong signal).
+
+Two of the eight PWM channels have no 16-bit (servo-range) hardware at
+all — `SDA` (pin B14, CH_PWM10) and `B2` (pin B23, CH_PWM11). They still
+work fine for ordinary 8-bit PWM (922 Hz - 235294 Hz), just not below
+922 Hz:
+```python
+from machine import Pin, PWM
+PWM(Pin("SDA"), freq=50)
+```
+**Expected:** `ValueError: PWM 16-bit mode (freq<922Hz) not supported on
+this pin` — CH59x_pwm.c's `PWMX_16bit_ACTOUT()` only has data registers for
+CH_PWM4-CH_PWM9; a 16-bit-range request on CH_PWM10/CH_PWM11 would
+silently drive an undefined pulse width if not rejected. `SERVO1`/`SERVO2`
+(the two board-labeled servo connectors) are both wired to CH_PWM4-CH_PWM9
+channels and are unaffected — use those two pins for servo work.
 
 ## 9. UART
 
@@ -246,6 +274,22 @@ python3 scripts/blink_test.py            # external LED on A12, or:
 python3 scripts/blink_test.py A5 8       # blinks the status LED 8 s
 ```
 **Expected:** ends with `PASS`.
+
+### Automated LA verification (optional, needs a logic analyzer)
+
+For testers with an fx2lafw-compatible 8-channel USB logic analyzer wired
+per `scripts/la/WIRING.md`, the electrical test suite (PWM/servo timing,
+I2C bus decode, UART TX loopback decode, a WS2812 bit-timing diagnostic,
+and a stack-use report) runs unattended from a PC:
+
+```bash
+pip install pyserial          # once
+python3 scripts/la/run_all.py
+```
+**Expected:** a PASS/FAIL/INFO table, ending `OVERALL: PASS` (the WS2812
+and stack-use rows are informational and never fail the suite on their
+own). See `scripts/la/WIRING.md` for the channel map and one-time
+sigrok/udev setup.
 
 ## Crash report (only if something hangs or reboots by itself)
 
