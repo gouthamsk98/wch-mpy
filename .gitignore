@@ -5,3 +5,7 @@ resources/
 ports/ch592/build/
 .superpowers/
 tools/
+
+# Python bytecode
+__pycache__/
+*.pyc
