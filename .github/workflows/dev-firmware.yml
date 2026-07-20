@@ -1,0 +1,147 @@
+name: Dev Firmware Build & Release
+
+# Builds ports/ch592 on every push to `dev`, publishes a rolling
+# "DEVELOPMENT" GitHub Release (elf/hex + a manifest), and notifies the
+# external firmware pipeline API. Mirrors the dev/nightly pattern used by
+# other projects on this team's infra, adapted for this port's Make-based
+# (not ESP-IDF/Docker) build and its non-standard toolchain.
+
+on:
+  push:
+    branches:
+      - dev
+
+env:
+  PRODUCT_NAME: "POKI"
+  CHIP_NAME: "CH592"
+  TOOLCHAIN_RELEASE_TAG: "toolchain-riscv-wch-gcc12"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build & publish dev firmware
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 0
+
+      - name: Compute version
+        id: version
+        run: |
+          BASE_VERSION=$(cat ports/ch592/VERSION | tr -d '\r\n ')
+          TIMESTAMP=$(date -u +"%Y%m%d-%H%M%S")
+          SHORT_SHA=$(echo "${GITHUB_SHA}" | cut -c1-7)
+          FULL_VERSION="${BASE_VERSION}-dev.${TIMESTAMP}.${SHORT_SHA}"
+          echo "full_version=${FULL_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_OUTPUT"
+
+      - name: Install zstd (toolchain archive) and mpy-cross build deps
+        run: sudo apt-get update && sudo apt-get install -y zstd build-essential
+
+      - name: Download WCH RISC-V GCC toolchain
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/toolchain
+          gh release download "${TOOLCHAIN_RELEASE_TAG}" \
+            --repo "${{ github.repository }}" \
+            --pattern '*.tar.zst' \
+            --dir /tmp/toolchain
+          mkdir -p tools
+          tar -I zstd -xf /tmp/toolchain/*.tar.zst -C tools
+          mv "tools/RISC-V Embedded GCC12" tools/riscv-gcc
+          tools/riscv-gcc/bin/riscv-wch-elf-gcc --version | head -1
+
+      - name: Build mpy-cross (host tool, needed for frozen boot.py)
+        run: make -C micropython/mpy-cross -j"$(nproc)"
+
+      - name: Build firmware
+        run: |
+          cd ports/ch592
+          make -j"$(nproc)"
+          ../../tools/riscv-gcc/bin/riscv-wch-elf-size build/firmware.elf
+
+      - name: Write firmware manifest
+        run: |
+          jq -n \
+            --arg product "${PRODUCT_NAME}" \
+            --arg chip "${CHIP_NAME}" \
+            --arg version "${{ steps.version.outputs.full_version }}" \
+            --arg timestamp "${{ steps.version.outputs.timestamp }}" \
+            --arg sha "${GITHUB_SHA}" \
+            '{
+              device_name: $product,
+              chip: $chip,
+              version: $version,
+              build_timestamp: $timestamp,
+              commit: $sha,
+              files: {
+                "firmware.elf": "ports/ch592/build/firmware.elf",
+                "firmware.hex": "ports/ch592/build/firmware.hex"
+              }
+            }' > firmware_info.json
+          cat firmware_info.json
+
+      - name: Delete previous DEVELOPMENT release (rolling)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete DEVELOPMENT --repo "${{ github.repository }}" --yes 2>/dev/null || true
+          git push origin ":refs/tags/DEVELOPMENT" 2>/dev/null || true
+
+      - name: Create DEVELOPMENT release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create DEVELOPMENT \
+            --repo "${{ github.repository }}" \
+            --title "Development build ${{ steps.version.outputs.full_version }}" \
+            --notes "Automated development build from \`dev\` @ ${GITHUB_SHA}. Not for production use — see [README](../../README.md) for build/flash instructions." \
+            --prerelease \
+            ports/ch592/build/firmware.elf \
+            ports/ch592/build/firmware.hex \
+            firmware_info.json
+
+      - name: Notify firmware pipeline API
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PAYLOAD=$(jq -n \
+            --arg repo "${{ github.server_url }}/${{ github.repository }}.git" \
+            --arg tag "DEVELOPMENT" \
+            --arg type "dev" \
+            --arg device "${PRODUCT_NAME}" \
+            --arg version "${{ steps.version.outputs.full_version }}" \
+            --arg ts "${{ steps.version.outputs.timestamp }}" \
+            --arg chip "${CHIP_NAME}" \
+            '{
+              repository_url: $repo,
+              release_tag: $tag,
+              release_type: $type,
+              device_name: $device,
+              firmware_version: $version,
+              timestamp: $ts,
+              chipsets: [$chip]
+            }')
+          echo "Payload: ${PAYLOAD}"
+          RESPONSE=$(curl -s -w "\n%{http_code}" --location 'https://pipeline.plode.org/firmware/releases' \
+            --header 'Content-Type: application/json' \
+            --header "Authorization: Bearer ${{ secrets.PIPELINE_SECRET_KEY }}" \
+            --data "${PAYLOAD}")
+          HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+          BODY=$(echo "$RESPONSE" | sed '$d')
+          echo "Response Code: ${HTTP_CODE}"
+          echo "Response Body: ${BODY}"
+          if [ "$HTTP_CODE" -ge 200 ] && [ "$HTTP_CODE" -lt 300 ]; then
+            echo "Pipeline API notified successfully"
+          else
+            echo "Pipeline API notification failed with code ${HTTP_CODE} (check PIPELINE_SECRET_KEY is set in repo secrets)"
+          fi
