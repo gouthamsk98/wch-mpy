@@ -232,8 +232,13 @@ for d in range(0, 65536, 4096):    # ramp up
 fwd.duty_u16(0)
 fwd.deinit()
 ```
-(MOTOR1 has no PWM — on/off only via `Pin("MOTOR1_A")`; note A9 is shared
-with the debug console TX, so expect console noise while driving it.)
+Motor1 (`MOTOR1_A`/`MOTOR1_B`, pins A9/A11) now supports the same
+`machine.PWM` API via the CH592's separate TMR0/TMR2 hardware — swap
+`MOTOR2_A`/`MOTOR2_B` for `MOTOR1_A`/`MOTOR1_B` in the example above and it
+works identically, with one difference: Motor1's two pins are on
+*independent* PWM channels (no shared-block frequency), so each can run at
+its own frequency with no `ValueError`. Note A9 is shared with the debug
+console TX, so expect console noise while driving it.
 
 ## 11. IR receiver raw level
 
