@@ -109,14 +109,68 @@
 // a broken servo signal.
 #define PWM_16BIT_CH_MASK (CH_PWM4 | CH_PWM5 | CH_PWM6 | CH_PWM7 | CH_PWM8 | CH_PWM9)
 
+// --- TMR0-3-based PWM (Motor1: A9/A11; also A10/B22) ----------------------
+//
+// The CH592's TMR0-3 peripheral is a SEPARATE hardware block from PWMX
+// above -- 4 independent single-channel PWM generators (CH59x_timer.h),
+// each with its own 26-bit period register (R32_TMRn_CNT_END, direct 60 MHz
+// clock ticks, NO divider stage unlike PWMX's two-stage div+cycle math) and
+// its own 26-bit duty register (R32_TMRn_FIFO). Because each channel is
+// independent (not block-shared like PWMX's one clock for all 8 channels),
+// changing one TMR channel's frequency never affects another -- so unlike
+// PWMX, no static side-table (pwm_ch_duty_u16[]-style) is needed for TMR:
+// each TMR-backed machine_pwm_obj_t just stores its own cycle/freq/duty on
+// itself (see the struct below), a heap cost (paid from the GC pool this
+// port already reserves), not a static-RAM one.
+//
+// freq = FREQ_SYS / cycle. TMR_CYCLE_MAX (67108863 = 2^26-1) is the
+// register's hard ceiling. TMR_CYCLE_MIN (256) is a CHOSEN resolution
+// floor (not a register limit) -- below 256 ticks, a 0-65535 duty_u16
+// request can't be represented with more than a handful of distinct duty
+// levels, the same resolution philosophy PWMX's 8-bit path already uses.
+// This gives TMR_FREQ_MAX = 60000000/256 = 234375 Hz exactly (256*234375
+// = 60000000, no rounding). TMR_FREQ_MIN = 1 Hz: at freq=1, cycle =
+// round(60000000/1) = 60000000, which fits under TMR_CYCLE_MAX (67108863)
+// with no clamping, so freq=1 is exactly achievable, not merely the
+// nearest approximation -- there is no need for a sub-1Hz floor since freq
+// is an integer Hz value (matches PWMX's own integer-Hz API).
+//
+// The real Poki reference (resources/project/sdk/api/ch_pwm.c
+// timer_ledc_enable()/timer_servo_enable()) hardcodes fixed cycle values
+// per use-case (600 kHz for "motor" mode, 50 Hz for "servo" mode) rather
+// than accepting a caller-supplied frequency at all -- this port
+// generalizes beyond that fixed recipe using the register's full range,
+// same precedent as PWMX generalizing beyond ch_pwm.c's single hardcoded
+// 5 kHz 8-bit case (see PWM_CYCLE's comment above).
+#define TMR_CYCLE_MAX (67108863u)   // 2^26 - 1, R32_TMRn_CNT_END's register width
+#define TMR_CYCLE_MIN (256u)        // chosen duty-resolution floor, not a register limit
+#define TMR_FREQ_MAX (FREQ_SYS / TMR_CYCLE_MIN)  // 234375 Hz, exact
+#define TMR_FREQ_MIN (1u)                         // exact at cycle=60000000, no clamping
+
 /******************************************************************************/
 // MicroPython bindings for machine.PWM
 
 typedef struct _machine_pwm_obj_t {
     mp_obj_base_t base;
     const machine_pin_obj_t *pin;
-    uint8_t ch;         // CH_PWMx bitmask (single bit, CH59x_pwm.h), matches pins.c's pwm_ch column
-    uint16_t duty_u16;  // last programmed duty (0-65535), cached for _get_u16/_get_ns readback
+    uint8_t ch;         // CH_PWMx bitmask (single bit, CH59x_pwm.h), matches pins.c's pwm_ch column.
+                        // PIN_NO_PWM (0xFF) for a TMR-backed instance -- never read in that case.
+    uint8_t tmr_ch;     // 0-3 = TMR0-TMR3, matches pins.c's tmr_ch column. PIN_NO_TMR (0xFF) for a
+                        // PWMX-backed instance -- never read in that case. Exactly one of
+                        // (ch != PIN_NO_PWM) / (tmr_ch != PIN_NO_TMR) is true per instance, since
+                        // pins.c never sets both pwm_ch and tmr_ch on the same table row.
+    bool tmr_duty_set;  // TMR path only: has duty_u16()/duty_ns() ever been applied to THIS
+                        // object? Mirrors pwm_active_mask's per-channel role in the PWMX path
+                        // (used by mp_machine_pwm_init_helper to decide whether an omitted
+                        // duty= on a bare .init(freq=...) call should default to 0 or leave the
+                        // existing duty alone) -- scoped per-object here rather than per-channel
+                        // bitmask, since TMR channels need no cross-object relatch (see above).
+    uint32_t tmr_freq;  // TMR path only: last successfully programmed frequency (Hz). Cached
+                        // rather than recomputed from tmr_cycle on readback, to avoid a second
+                        // rounding step diverging from what was actually requested.
+    uint32_t tmr_cycle; // TMR path only: last-programmed TMRn_CNT_END register value (the
+                        // channel's own period in clock ticks) -- duty scaling targets this.
+    uint16_t duty_u16;  // last programmed duty (0-65535), both paths; cached for _get_u16/_get_ns readback
 } machine_pwm_obj_t;
 
 // --- Block-global state (brief-mandated, <=16 B) ------------------------
@@ -328,10 +382,112 @@ static void pwm_relatch_duties(void) {
     }
 }
 
+// Program TMR channel `tmr_ch`'s (0-3) period + duty registers and enable
+// it, for `freq` Hz and a duty already known as `duty_u16` (0-65535).
+// Raises ValueError if freq is out of TMR's achievable range. Writes the
+// achieved cycle (R32_TMRn_CNT_END value) to *out_cycle so the caller can
+// cache it on the instance for future duty-only updates.
+//
+// TMRn_PWMInit() resets the channel's control register (RB_TMR_ALL_CLEAR)
+// before reconfiguring -- confirmed from CH59x_timer0.c's implementation --
+// so this function re-runs the FULL init sequence (Init -> CycleCfg ->
+// ActDataWidth -> PWMEnable -> Enable) every time frequency changes, the
+// TMR-path equivalent of PWMX's pwm_relatch_duties() but scoped to just
+// this one channel (no cross-channel relatch is needed -- see the
+// TMR_CYCLE_MAX comment above for why).
+static void tmr_program_freq(uint8_t tmr_ch, mp_int_t freq, uint16_t duty_u16, uint32_t *out_cycle) {
+    if ((mp_uint_t)freq < TMR_FREQ_MIN || (mp_uint_t)freq > TMR_FREQ_MAX) {
+        mp_raise_msg_varg(&mp_type_ValueError,
+            MP_ERROR_TEXT("PWM freq out of range (%u-%u Hz)"),
+            (unsigned)TMR_FREQ_MIN, (unsigned)TMR_FREQ_MAX);
+    }
+    // Round to nearest cycle length; freq is bounds-checked above so this
+    // can't underflow, and FREQ_SYS/freq is always <= TMR_CYCLE_MAX at
+    // freq >= TMR_FREQ_MIN (see the constants' comment for the freq=1
+    // boundary proof), so the clamps below are unreachable safety nets,
+    // not load-bearing -- kept anyway, matching PWMX's own defensive style.
+    uint32_t cycle = (FREQ_SYS + (uint32_t)freq / 2) / (uint32_t)freq;
+    if (cycle < TMR_CYCLE_MIN) {
+        cycle = TMR_CYCLE_MIN;
+    }
+    if (cycle > TMR_CYCLE_MAX) {
+        cycle = TMR_CYCLE_MAX;
+    }
+    uint32_t hw_duty = (uint32_t)(((uint64_t)duty_u16 * cycle + 32767u) / 65535u);
+    switch (tmr_ch) {
+        case 0:
+            TMR0_PWMInit(High_Level, PWM_Times_1);
+            TMR0_PWMCycleCfg(cycle);
+            TMR0_PWMActDataWidth(hw_duty);
+            TMR0_PWMEnable();
+            TMR0_Enable();
+            break;
+        case 1:
+            TMR1_PWMInit(High_Level, PWM_Times_1);
+            TMR1_PWMCycleCfg(cycle);
+            TMR1_PWMActDataWidth(hw_duty);
+            TMR1_PWMEnable();
+            TMR1_Enable();
+            break;
+        case 2:
+            TMR2_PWMInit(High_Level, PWM_Times_1);
+            TMR2_PWMCycleCfg(cycle);
+            TMR2_PWMActDataWidth(hw_duty);
+            TMR2_PWMEnable();
+            TMR2_Enable();
+            break;
+        default: // case 3 -- tmr_ch is always 0-3, sourced from pins.c's table
+            TMR3_PWMInit(High_Level, PWM_Times_1);
+            TMR3_PWMCycleCfg(cycle);
+            TMR3_PWMActDataWidth(hw_duty);
+            TMR3_PWMEnable();
+            TMR3_Enable();
+            break;
+    }
+    *out_cycle = cycle;
+}
+
+// Re-write TMR channel `tmr_ch`'s duty register only (no re-init), scaling
+// `duty_u16` (0-65535) onto the already-programmed `cycle`.
+static void tmr_apply_duty(uint8_t tmr_ch, uint32_t cycle, uint16_t duty_u16) {
+    uint32_t hw = (uint32_t)(((uint64_t)duty_u16 * cycle + 32767u) / 65535u);
+    switch (tmr_ch) {
+        case 0: TMR0_PWMActDataWidth(hw); break;
+        case 1: TMR1_PWMActDataWidth(hw); break;
+        case 2: TMR2_PWMActDataWidth(hw); break;
+        default: TMR3_PWMActDataWidth(hw); break; // case 3
+    }
+}
+
+// Disable TMR channel `tmr_ch` (0-3): zero the duty register, then disable
+// both the PWM-output and count-enable bits. Mirrors CH59x_timer0.c-style
+// timer_deinit()'s sequence (ActDataWidth(0) -> PWMDisable -> Disable).
+static void tmr_disable(uint8_t tmr_ch) {
+    switch (tmr_ch) {
+        case 0: TMR0_PWMActDataWidth(0); TMR0_PWMDisable(); TMR0_Disable(); break;
+        case 1: TMR1_PWMActDataWidth(0); TMR1_PWMDisable(); TMR1_Disable(); break;
+        case 2: TMR2_PWMActDataWidth(0); TMR2_PWMDisable(); TMR2_Disable(); break;
+        default: TMR3_PWMActDataWidth(0); TMR3_PWMDisable(); TMR3_Disable(); break; // case 3
+    }
+}
+
+// Shared duty-write dispatch used by both duty_u16() and duty_ns() below,
+// so the TMR-vs-PWMX branch lives in exactly one place.
+static void machine_pwm_set_duty_u16(machine_pwm_obj_t *self, uint16_t duty_u16) {
+    if (self->tmr_ch != PIN_NO_TMR) {
+        tmr_apply_duty(self->tmr_ch, self->tmr_cycle, duty_u16);
+        self->duty_u16 = duty_u16;
+        self->tmr_duty_set = true;
+    } else {
+        pwm_apply_duty(self, duty_u16); // existing PWMX path, unchanged -- already sets self->duty_u16
+    }
+}
+
 static void mp_machine_pwm_print(const mp_print_t *print, mp_obj_t self_in, mp_print_kind_t kind) {
     machine_pwm_obj_t *self = MP_OBJ_TO_PTR(self_in);
+    uint32_t freq = (self->tmr_ch != PIN_NO_TMR) ? self->tmr_freq : pwm_block_freq;
     mp_printf(print, "PWM(%q, freq=%u, duty_u16=%u)",
-        self->pin->name, (unsigned)pwm_block_freq, self->duty_u16);
+        self->pin->name, (unsigned)freq, self->duty_u16);
 }
 
 // PWM.freq(): shared-frequency enforcement lives here so both the
@@ -340,19 +496,24 @@ static void mp_machine_pwm_print(const mp_print_t *print, mp_obj_t self_in, mp_p
 // only active channel's own frequency (or the very first channel's) never
 // spuriously conflicts with itself.
 static void mp_machine_pwm_freq_set(machine_pwm_obj_t *self, mp_int_t freq) {
+    if (self->tmr_ch != PIN_NO_TMR) {
+        uint32_t cycle;
+        tmr_program_freq(self->tmr_ch, freq, self->duty_u16, &cycle);
+        self->tmr_cycle = cycle;
+        self->tmr_freq = (uint32_t)freq;
+        return;
+    }
+    // Existing PWMX path, unchanged.
     if ((pwm_active_mask & ~self->ch) != 0 && (mp_uint_t)freq != pwm_block_freq) {
         mp_raise_ValueError(MP_ERROR_TEXT("PWM freq is shared; deinit other channels first"));
     }
     pwm_program_freq(freq, self->ch);
-    // Re-latch every active channel's raw duty register for the
-    // (possibly new) cycle length -- see pwm_relatch_duties()'s comment
-    // for why this is required even when self is the only active channel.
     pwm_relatch_duties();
 }
 
 static mp_obj_t mp_machine_pwm_freq_get(machine_pwm_obj_t *self) {
-    (void)self;
-    return MP_OBJ_NEW_SMALL_INT(pwm_block_freq);
+    uint32_t freq = (self->tmr_ch != PIN_NO_TMR) ? self->tmr_freq : pwm_block_freq;
+    return MP_OBJ_NEW_SMALL_INT(freq);
 }
 
 static mp_obj_t mp_machine_pwm_duty_get_u16(machine_pwm_obj_t *self) {
@@ -360,7 +521,7 @@ static mp_obj_t mp_machine_pwm_duty_get_u16(machine_pwm_obj_t *self) {
 }
 
 static void mp_machine_pwm_duty_set_u16(machine_pwm_obj_t *self, mp_int_t duty_u16) {
-    pwm_apply_duty(self, (uint16_t)(duty_u16 < 0 ? 0 : (duty_u16 > 65535 ? 65535 : duty_u16)));
+    machine_pwm_set_duty_u16(self, (uint16_t)(duty_u16 < 0 ? 0 : (duty_u16 > 65535 ? 65535 : duty_u16)));
 }
 
 // duty_ns: extmod/machine_pwm.c declares mp_machine_pwm_duty_get_ns/
@@ -376,27 +537,29 @@ static void mp_machine_pwm_duty_set_u16(machine_pwm_obj_t *self, mp_int_t duty_u
 // inside 32 bits, so this stays in 64-bit intermediates only to avoid
 // overflow in the multiply, never needing a bignum result object.
 static mp_obj_t mp_machine_pwm_duty_get_ns(machine_pwm_obj_t *self) {
-    if (pwm_block_freq == 0) {
+    uint32_t freq = (self->tmr_ch != PIN_NO_TMR) ? self->tmr_freq : pwm_block_freq;
+    if (freq == 0) {
         return MP_OBJ_NEW_SMALL_INT(0);
     }
-    uint64_t period_ns = 1000000000ull / pwm_block_freq;
+    uint64_t period_ns = 1000000000ull / freq;
     uint64_t ns = ((uint64_t)self->duty_u16 * period_ns) / 65535u;
     return mp_obj_new_int_from_uint((mp_uint_t)ns);
 }
 
 static void mp_machine_pwm_duty_set_ns(machine_pwm_obj_t *self, mp_int_t duty_ns) {
-    if (pwm_block_freq == 0) {
+    uint32_t freq = (self->tmr_ch != PIN_NO_TMR) ? self->tmr_freq : pwm_block_freq;
+    if (freq == 0) {
         mp_raise_ValueError(MP_ERROR_TEXT("PWM freq not set"));
     }
     if (duty_ns < 0) {
         duty_ns = 0;
     }
-    uint64_t period_ns = 1000000000ull / pwm_block_freq;
+    uint64_t period_ns = 1000000000ull / freq;
     uint64_t duty_u16 = ((uint64_t)duty_ns * 65535u + period_ns / 2) / period_ns;
     if (duty_u16 > 65535u) {
         duty_u16 = 65535u;
     }
-    pwm_apply_duty(self, (uint16_t)duty_u16);
+    machine_pwm_set_duty_u16(self, (uint16_t)duty_u16);
 }
 
 // Called by the constructor and PWM.init(). freq: if given, goes through
@@ -421,7 +584,13 @@ static void mp_machine_pwm_init_helper(machine_pwm_obj_t *self, size_t n_args, c
 
     mp_int_t freq = args[ARG_freq].u_int;
     if (freq < 0) {
-        freq = (pwm_block_freq != 0) ? (mp_int_t)pwm_block_freq : PWM_FREQ_DEFAULT;
+        if (self->tmr_ch == PIN_NO_TMR && pwm_block_freq != 0) {
+            freq = (mp_int_t)pwm_block_freq; // join the existing PWMX block's frequency
+        } else {
+            freq = PWM_FREQ_DEFAULT; // TMR-backed (independent, nothing to join), or PWMX with
+                                      // nothing active yet -- PWM_FREQ_DEFAULT (1000 Hz) is valid
+                                      // in both TMR_FREQ_MIN..TMR_FREQ_MAX and the PWMX range.
+        }
     }
     mp_machine_pwm_freq_set(self, freq);
 
@@ -429,6 +598,10 @@ static void mp_machine_pwm_init_helper(machine_pwm_obj_t *self, size_t n_args, c
         mp_machine_pwm_duty_set_ns(self, args[ARG_duty_ns].u_int);
     } else if (args[ARG_duty_u16].u_int >= 0) {
         mp_machine_pwm_duty_set_u16(self, args[ARG_duty_u16].u_int);
+    } else if (self->tmr_ch != PIN_NO_TMR) {
+        if (!self->tmr_duty_set) {
+            mp_machine_pwm_duty_set_u16(self, 0); // brief default, first time only
+        }
     } else if ((pwm_active_mask & self->ch) == 0) {
         mp_machine_pwm_duty_set_u16(self, 0); // brief default
     }
@@ -439,13 +612,17 @@ static mp_obj_t mp_machine_pwm_make_new(const mp_obj_type_t *type, size_t n_args
     mp_arg_check_num(n_args, n_kw, 1, MP_OBJ_FUN_ARGS_MAX, true);
 
     const machine_pin_obj_t *pin = pin_find(args[0]);
-    if (pin->pwm_ch == PIN_NO_PWM) {
+    if (pin->pwm_ch == PIN_NO_PWM && pin->tmr_ch == PIN_NO_TMR) {
         mp_raise_ValueError(MP_ERROR_TEXT("Pin has no PWM capability"));
     }
 
     machine_pwm_obj_t *self = mp_obj_malloc(machine_pwm_obj_t, &machine_pwm_type);
     self->pin = pin;
-    self->ch = pin->pwm_ch;
+    self->ch = pin->pwm_ch;     // PIN_NO_PWM (0xFF) if this pin is TMR-only -- never read then
+    self->tmr_ch = pin->tmr_ch; // PIN_NO_TMR (0xFF) if this pin is PWMX-only -- never read then
+    self->tmr_duty_set = false;
+    self->tmr_freq = 0;
+    self->tmr_cycle = 0;
     self->duty_u16 = 0;
 
     // Validate freq/duty (can raise ValueError -- out-of-range freq, or a
@@ -473,6 +650,15 @@ static mp_obj_t mp_machine_pwm_make_new(const mp_obj_type_t *type, size_t n_args
 }
 
 static void mp_machine_pwm_deinit(machine_pwm_obj_t *self) {
+    if (self->tmr_ch != PIN_NO_TMR) {
+        tmr_disable(self->tmr_ch);
+        self->tmr_freq = 0;
+        self->tmr_cycle = 0;
+        self->tmr_duty_set = false;
+        self->duty_u16 = 0;
+        return;
+    }
+    // Existing PWMX path, unchanged.
     PWMX_ACTOUT(self->ch, 0, High_Level, DISABLE);
     pwm_active_mask &= ~self->ch;
     pwm_ch_duty_u16[pwm_ch_index(self->ch)] = 0;
@@ -508,4 +694,13 @@ void machine_pwm_deinit_all(void) {
     for (uint8_t idx = 0; idx < 8; idx++) {
         pwm_ch_duty_u16[idx] = 0;
     }
+    // TMR0-3: unconditionally disable, mirroring R8_PWM_OUT_EN=0 above --
+    // no per-channel active-mask needed since all TMR-related Python
+    // object state lives on the (about-to-be-reused) heap object itself,
+    // not in any static table here. Disabling an already-off TMR channel
+    // is a harmless no-op.
+    tmr_disable(0);
+    tmr_disable(1);
+    tmr_disable(2);
+    tmr_disable(3);
 }
