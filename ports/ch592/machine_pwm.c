@@ -651,7 +651,45 @@ static mp_obj_t mp_machine_pwm_make_new(const mp_obj_type_t *type, size_t n_args
 
 static void mp_machine_pwm_deinit(machine_pwm_obj_t *self) {
     if (self->tmr_ch != PIN_NO_TMR) {
-        tmr_disable(self->tmr_ch);
+        if (self->tmr_ch == 0) {
+            // A9/TMR0 only: main.c's UART1 console setup (GPIOA_SetBits +
+            // UART1_DefInit()) permanently claims this pin's pad driver
+            // the instant RB_TMR_OUT_EN clears -- confirmed on hardware,
+            // GPIOA_ResetBits() correctly zeros the GPIO output-data
+            // register bit (verified via mem32 readback) yet the physical
+            // pin still reads 1, proving UART1's own driver -- not the
+            // GPIO latch -- owns the line once TMR0 lets go. The Poki
+            // reference firmware never runs UART1-console and TMR0-PWM on
+            // PA9 at the same time (its debug UART1 build is disabled at
+            // compile time), so there's no vendor pattern to follow here.
+            // Disabling UART1 itself to reclaim the pin isn't safe either:
+            // UART1_SendString() busy-waits on its TX FIFO status with no
+            // timeout, and every print() goes through it unconditionally
+            // alongside USB CDC -- turning the peripheral off risks
+            // hanging the whole console. So instead of a full tmr_disable(),
+            // TMR0 is left running with duty forced to 0 -- RB_TMR_OUT_EN
+            // stays set, keeping TMR0's pad-ownership priority over UART1,
+            // which is what actually holds A9 low (confirmed on hardware).
+            // Trade-off, accepted: UART1's console echo on A9 goes silent
+            // for the rest of the session once Motor1_A has been used --
+            // the USB CDC REPL (the primary console) is a separate
+            // channel and is unaffected.
+            TMR0_PWMActDataWidth(0);
+        } else {
+            tmr_disable(self->tmr_ch);
+            // tmr_disable() clears RB_TMR_OUT_EN, handing the pin back to
+            // plain GPIO push-pull output -- at that point it reflects
+            // whatever the GPIO output-data-register bit already holds,
+            // NOT "off". Confirmed correct on hardware for A10/A11/B22:
+            // none of these are claimed by another always-on peripheral
+            // the way A9/TMR0 is by UART1 above, so a plain GPIO force-low
+            // is sufficient here.
+            if (self->pin->port == PIN_PORT_A) {
+                GPIOA_ResetBits(self->pin->mask);
+            } else {
+                GPIOB_ResetBits(self->pin->mask);
+            }
+        }
         self->tmr_freq = 0;
         self->tmr_cycle = 0;
         self->tmr_duty_set = false;
@@ -694,13 +732,28 @@ void machine_pwm_deinit_all(void) {
     for (uint8_t idx = 0; idx < 8; idx++) {
         pwm_ch_duty_u16[idx] = 0;
     }
-    // TMR0-3: unconditionally disable, mirroring R8_PWM_OUT_EN=0 above --
+    // TMR1-3: unconditionally disable, mirroring R8_PWM_OUT_EN=0 above --
     // no per-channel active-mask needed since all TMR-related Python
     // object state lives on the (about-to-be-reused) heap object itself,
     // not in any static table here. Disabling an already-off TMR channel
-    // is a harmless no-op.
-    tmr_disable(0);
+    // is a harmless no-op. Clearing RB_TMR_OUT_EN hands each pin back to
+    // plain GPIO output, which floats to whatever its output-data-register
+    // bit already holds rather than "off" -- force all three low so a
+    // Ctrl-D mid-spin doesn't leave a motor driving forever. A10/A11 are
+    // port A; B22 is port B. (TMR0/A9 is handled separately below.)
     tmr_disable(1);
     tmr_disable(2);
     tmr_disable(3);
+    GPIOA_ResetBits(GPIO_Pin_10 | GPIO_Pin_11);
+    GPIOB_ResetBits(GPIO_Pin_22);
+    // TMR0/A9: do NOT fully disable -- see mp_machine_pwm_deinit()'s TMR0
+    // branch for the full reasoning (UART1's console driver permanently
+    // claims A9's pad the instant RB_TMR_OUT_EN clears; disabling UART1
+    // itself risks hanging the console since UART1_SendString() busy-waits
+    // on its TX FIFO with no timeout). Forcing duty to 0 while leaving
+    // TMR0 enabled correctly stops the motor on a Ctrl-D mid-spin -- and
+    // is a harmless no-op if TMR0 was never initialized this session
+    // (RB_TMR_OUT_EN is already 0, so this FIFO write has no electrical
+    // effect on the pin).
+    TMR0_PWMActDataWidth(0);
 }

@@ -225,7 +225,11 @@ two fully **independent** PWM channels, no shared-block frequency
 restriction between them. Pattern: whichever side is driving gets a duty,
 the other side is held at `duty_u16(0)` (steady low) — never both sides
 active at once. Note A9 is shared with the debug console TX, so expect
-console noise while driving it.
+console noise while driving it. One-way trade-off: once `MOTOR1_A` has
+been used, the *secondary* UART1 console echo on that pin goes silent for
+the rest of the session (a hardware side effect of how `deinit()` holds
+the pin low — see `machine_pwm.c`'s TMR0 branch) — this doesn't affect the
+USB-serial REPL you're using right now, which is a separate channel.
 
 ```python
 from machine import Pin, PWM
