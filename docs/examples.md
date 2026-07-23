@@ -26,10 +26,10 @@ Named pins from the Poki pin map — use these instead of raw pin numbers:
 | `LED`, `STATUS_LED` | A5 | status LED (shared with UART3 TX) |
 | `B1`, `B2` | A8, B23 | push buttons (B1 shares the debug-console RX) |
 | `SERVO1`, `SERVO2` | A13, B4 | PWM-capable |
-| `MOTOR1_A`, `MOTOR1_B` | A9, A11 | A9 shares the debug-console TX |
+| `MOTOR1_A`, `MOTOR1_B` | A9, A11 | PWM-capable (TMR0/TMR2); A9 shares debug-console TX |
 | `MOTOR2_A`, `MOTOR2_B` | B7, B6 | both PWM-capable |
 | `ADC1`, `ADC2` | A12, B0 | ADC-capable connectors |
-| `IR` | A10 | IR receiver |
+| `IR` | A10 | IR receiver; also PWM-capable (TMR1) — using PWM here while reading IR input doesn't make sense; not enforced |
 | `C1`, `C2`, `D1`, `D2` | A6, A7, B13, A4 | general connectors |
 | `SDA`, `SCL` | B14, B15 | hardware `I2C(0)` (100 kHz default, 400 kHz max) |
 | `MISO`, `MOSI` | A15, A14 | SPI pads; MOSI feeds the WS2812 strip |
