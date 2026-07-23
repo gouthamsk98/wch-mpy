@@ -59,7 +59,7 @@
 #define PA(n, adc, pwm) { { &machine_pin_type }, MP_QSTR_A##n, PIN_PORT_A, GPIO_Pin_##n, (adc), (pwm), PIN_NO_TMR }
 #define PB(n, adc, pwm) { { &machine_pin_type }, MP_QSTR_B##n, PIN_PORT_B, GPIO_Pin_##n, (adc), (pwm), PIN_NO_TMR }
 // TMR-capable variants (exactly 4 rows use these: A9, A10, A11, B22).
-// tmr assumed to be 0-3 (TMR0-TMR3); see CH59x_timer.h's TMR_CH0_GPIO..
+// tmr assumed to be 0-3 (TMR0-TMR3); see resources/project/sdk/api/inc/ch_pwm.h's TMR_CH0_GPIO..
 // TMR_CH3_GPIO for the pin<->channel mapping this table encodes.
 #define PAT(n, adc, pwm, tmr) { { &machine_pin_type }, MP_QSTR_A##n, PIN_PORT_A, GPIO_Pin_##n, (adc), (pwm), (tmr) }
 #define PBT(n, adc, pwm, tmr) { { &machine_pin_type }, MP_QSTR_B##n, PIN_PORT_B, GPIO_Pin_##n, (adc), (pwm), (tmr) }
@@ -81,7 +81,7 @@ const machine_pin_obj_t machine_pin_obj[MACHINE_PIN_OBJ_LEN] = {
     // with or kill the UART1 REPL. Comment only, not enforced here.
     PA(8, CH_EXTIN_12, PIN_NO_PWM), // ch_adc.c:75 (ADC_CHANNEL_12 -> PA8); also UART1 RX in main.c
     PAT(9, CH_EXTIN_13, PIN_NO_PWM, 0), // ch_adc.c:80 (ADC_CHANNEL_13 -> PA9); also UART1 TX in
-                                        // main.c; TMR0 (CH59x_timer.h: TMR_CH0_GPIO = GPIOA_NUM_9)
+                                        // main.c; TMR0 (resources/project/sdk/api/inc/ch_pwm.h: TMR_CH0_GPIO = GPIOA_NUM_9)
     PAT(10, CH_EXTIN_10, PIN_NO_PWM, 1), // ch_adc.c:65 (ADC_CHANNEL_10 -> PA10); also the IR
                                         // alias (pins.c's machine_pin_alias[]) -- driving PWM here
                                         // while also reading it as an IR receiver input doesn't
@@ -125,7 +125,7 @@ const machine_pin_obj_t machine_pin_obj[MACHINE_PIN_OBJ_LEN] = {
     PB(19, PIN_NO_ADC, PIN_NO_PWM),
     PB(20, PIN_NO_ADC, PIN_NO_PWM),
     PB(21, PIN_NO_ADC, PIN_NO_PWM),
-    PBT(22, PIN_NO_ADC, PIN_NO_PWM, 3), // TMR3 (CH59x_timer.h: TMR_CH3_GPIO = GPIOB_NUM_22)
+    PBT(22, PIN_NO_ADC, PIN_NO_PWM, 3), // TMR3 (resources/project/sdk/api/inc/ch_pwm.h: TMR_CH3_GPIO = GPIOB_NUM_22)
     PB(23, PIN_NO_ADC, CH_PWM11), // ch_pwm.c:111-114 (GPIOB_ModeCfg(GPIO_Pin_23,...) -> CH_PWM11)
 };
 
