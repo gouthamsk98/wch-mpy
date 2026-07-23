@@ -21,10 +21,12 @@
 #define PIN_PORT_A (0)
 #define PIN_PORT_B (1)
 
-// Sentinel for machine_pin_obj_t.adc_ch / .pwm_ch when a pin has no ADC/PWM
-// capability confirmed by the SDK headers / Poki reference (see pins.c).
+// Sentinel for machine_pin_obj_t.adc_ch / .pwm_ch / .tmr_ch when a pin has
+// no ADC/PWMX/TMR-PWM capability confirmed by the SDK headers / Poki
+// reference (see pins.c).
 #define PIN_NO_ADC (0xFF)
 #define PIN_NO_PWM (0xFF)
+#define PIN_NO_TMR (0xFF)
 
 typedef struct _machine_pin_obj_t {
     mp_obj_base_t base; // MUST be first: mp_obj_get_type() reads the first
@@ -36,6 +38,10 @@ typedef struct _machine_pin_obj_t {
     uint32_t mask;  // GPIO_Pin_x bitmask (CH59x_gpio.h) for GPIOx_ModeCfg/SetBits/ResetBits/ReadPortPin
     uint8_t adc_ch; // ADC_SingleChannelTypeDef channel number (CH59x_adc.h), or PIN_NO_ADC
     uint8_t pwm_ch; // CH_PWMx channel bitmask (CH59x_pwm.h), or PIN_NO_PWM
+    uint8_t tmr_ch; // 0-3 = TMR0-TMR3 (CH59x_timer.h), or PIN_NO_TMR. Only 4
+                    // pins in the whole table have this set (A9/A10/A11/B22)
+                    // -- see pins.c. Independent of pwm_ch: a pin never has
+                    // both (the two peripherals' pin sets don't overlap).
 } machine_pin_obj_t;
 
 // PA0-PA15 + PB0-PB23 (see pins.c). A plain macro rather than an
