@@ -15,7 +15,9 @@ Copy-paste examples for the Poki board. Companion to the
 > **Build notes:** this firmware has **no floating point** (use integer math —
 > `time.sleep_ms(500)` not `time.sleep(0.5)`), no f-strings (use `%` or `+`),
 > and no `random` module (examples use `time.ticks_us()` for pseudo-randomness).
-> `input()`, `enumerate()`, and `gc` (`gc.mem_free()`) are available.
+> `input()`, `enumerate()`, and `gc` (`gc.mem_free()`) are available. `max()`
+> and `min()` are **not** available (ROM level below `CORE_FEATURES`) — clamp
+> with explicit `if`/`elif` instead.
 
 ## Board aliases
 
@@ -234,7 +236,10 @@ m1_rev = PWM(Pin("MOTOR1_B"), freq=1000, duty_u16=0)
 
 def motor1_speed(speed):
     """speed: -65535 (full reverse) .. 65535 (full forward); 0 = stop."""
-    speed = max(-65535, min(65535, speed))
+    if speed < -65535:
+        speed = -65535
+    elif speed > 65535:
+        speed = 65535
     if speed >= 0:
         m1_rev.duty_u16(0)
         m1_fwd.duty_u16(speed)
@@ -273,7 +278,10 @@ m2_rev = PWM(Pin("MOTOR2_B"), freq=1000, duty_u16=0)
 
 def motor2_speed(speed):
     """speed: -65535 (full reverse) .. 65535 (full forward); 0 = stop."""
-    speed = max(-65535, min(65535, speed))
+    if speed < -65535:
+        speed = -65535
+    elif speed > 65535:
+        speed = 65535
     if speed >= 0:
         m2_rev.duty_u16(0)
         m2_fwd.duty_u16(speed)
@@ -314,7 +322,10 @@ right_fwd = PWM(Pin("MOTOR2_A"), freq=FREQ, duty_u16=0)   # right wheel (PWMX)
 right_rev = PWM(Pin("MOTOR2_B"), freq=FREQ, duty_u16=0)   # right wheel (PWMX, same block as right_fwd)
 
 def _drive(fwd_pwm, rev_pwm, speed):
-    speed = max(-65535, min(65535, speed))
+    if speed < -65535:
+        speed = -65535
+    elif speed > 65535:
+        speed = 65535
     if speed >= 0:
         rev_pwm.duty_u16(0)
         fwd_pwm.duty_u16(speed)
