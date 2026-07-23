@@ -56,8 +56,13 @@
 #include "extmod/modmachine.h"
 #include "pins.h"
 
-#define PA(n, adc, pwm) { { &machine_pin_type }, MP_QSTR_A##n, PIN_PORT_A, GPIO_Pin_##n, (adc), (pwm) }
-#define PB(n, adc, pwm) { { &machine_pin_type }, MP_QSTR_B##n, PIN_PORT_B, GPIO_Pin_##n, (adc), (pwm) }
+#define PA(n, adc, pwm) { { &machine_pin_type }, MP_QSTR_A##n, PIN_PORT_A, GPIO_Pin_##n, (adc), (pwm), PIN_NO_TMR }
+#define PB(n, adc, pwm) { { &machine_pin_type }, MP_QSTR_B##n, PIN_PORT_B, GPIO_Pin_##n, (adc), (pwm), PIN_NO_TMR }
+// TMR-capable variants (exactly 4 rows use these: A9, A10, A11, B22).
+// tmr assumed to be 0-3 (TMR0-TMR3); see resources/project/sdk/api/inc/ch_pwm.h's TMR_CH0_GPIO..
+// TMR_CH3_GPIO for the pin<->channel mapping this table encodes.
+#define PAT(n, adc, pwm, tmr) { { &machine_pin_type }, MP_QSTR_A##n, PIN_PORT_A, GPIO_Pin_##n, (adc), (pwm), (tmr) }
+#define PBT(n, adc, pwm, tmr) { { &machine_pin_type }, MP_QSTR_B##n, PIN_PORT_B, GPIO_Pin_##n, (adc), (pwm), (tmr) }
 
 const machine_pin_obj_t machine_pin_obj[MACHINE_PIN_OBJ_LEN] = {
     // --- GPIOA: PA0-PA15 ---
@@ -75,9 +80,15 @@ const machine_pin_obj_t machine_pin_obj[MACHINE_PIN_OBJ_LEN] = {
     // Pin("A8").init(Pin.OUT)) or driving them from Python will interfere
     // with or kill the UART1 REPL. Comment only, not enforced here.
     PA(8, CH_EXTIN_12, PIN_NO_PWM), // ch_adc.c:75 (ADC_CHANNEL_12 -> PA8); also UART1 RX in main.c
-    PA(9, CH_EXTIN_13, PIN_NO_PWM), // ch_adc.c:80 (ADC_CHANNEL_13 -> PA9); also UART1 TX in main.c
-    PA(10, CH_EXTIN_10, PIN_NO_PWM), // ch_adc.c:65 (ADC_CHANNEL_10 -> PA10)
-    PA(11, PIN_NO_ADC, PIN_NO_PWM), // NOT CH_PWM11 -- see deviation note above
+    PAT(9, CH_EXTIN_13, PIN_NO_PWM, 0), // ch_adc.c:80 (ADC_CHANNEL_13 -> PA9); also UART1 TX in
+                                        // main.c; TMR0 (resources/project/sdk/api/inc/ch_pwm.h: TMR_CH0_GPIO = GPIOA_NUM_9)
+    PAT(10, CH_EXTIN_10, PIN_NO_PWM, 1), // ch_adc.c:65 (ADC_CHANNEL_10 -> PA10); also the IR
+                                        // alias (pins.c's machine_pin_alias[]) -- driving PWM here
+                                        // while also reading it as an IR receiver input doesn't
+                                        // make sense; not enforced in code, same precedent as
+                                        // A8/A9's console-pin sharing. TMR1 (TMR_CH1_GPIO = GPIOA_NUM_10)
+    PAT(11, PIN_NO_ADC, PIN_NO_PWM, 2), // NOT CH_PWM11 -- see deviation note above. TMR2
+                                        // (TMR_CH2_GPIO = GPIOA_NUM_11)
     PA(12, CH_EXTIN_2, CH_PWM4), // ch_adc.c:27, ch_pwm.c:76-79
     PA(13, CH_EXTIN_3, CH_PWM5), // ch_adc.c:32, ch_pwm.c:81-84
     PA(14, CH_EXTIN_4, PIN_NO_PWM), // ch_adc.c:37; NOT CH_PWM10 -- see deviation note above
@@ -114,12 +125,14 @@ const machine_pin_obj_t machine_pin_obj[MACHINE_PIN_OBJ_LEN] = {
     PB(19, PIN_NO_ADC, PIN_NO_PWM),
     PB(20, PIN_NO_ADC, PIN_NO_PWM),
     PB(21, PIN_NO_ADC, PIN_NO_PWM),
-    PB(22, PIN_NO_ADC, PIN_NO_PWM),
+    PBT(22, PIN_NO_ADC, PIN_NO_PWM, 3), // TMR3 (resources/project/sdk/api/inc/ch_pwm.h: TMR_CH3_GPIO = GPIOB_NUM_22)
     PB(23, PIN_NO_ADC, CH_PWM11), // ch_pwm.c:111-114 (GPIOB_ModeCfg(GPIO_Pin_23,...) -> CH_PWM11)
 };
 
 #undef PA
 #undef PB
+#undef PAT
+#undef PBT
 
 // Poki board aliases (resources/poki_pin_map.png). Index = position in
 // machine_pin_obj[]: A0-A15 -> 0-15, B0-B23 -> 16-39. Aliases are checked
@@ -135,7 +148,10 @@ typedef struct _machine_pin_alias_t {
 static const machine_pin_alias_t machine_pin_alias[] = {
     { MP_QSTR_LED, 5 },         // status LED, PA5 (also UART3 default TX)
     { MP_QSTR_STATUS_LED, 5 },
-    { MP_QSTR_IR, 10 },         // IR receiver, PA10
+    { MP_QSTR_IR, 10 },         // IR receiver, PA10 (also TMR1-capable -- see pins.c's TMR
+                                // deviation note; PWM(Pin("IR")) and PWM(Pin("A10")) both work,
+                                // but doing so while also reading IR input on the same pin will
+                                // conflict -- not enforced, caller's responsibility)
     { MP_QSTR_MOTOR1_A, 9 },    // PA9 (also UART1 debug console TX)
     { MP_QSTR_MOTOR1_B, 11 },   // PA11
     { MP_QSTR_MOTOR2_A, 23 },   // PB7 (also UART0 default TX)
