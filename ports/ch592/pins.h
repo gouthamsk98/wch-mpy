@@ -38,7 +38,7 @@ typedef struct _machine_pin_obj_t {
     uint32_t mask;  // GPIO_Pin_x bitmask (CH59x_gpio.h) for GPIOx_ModeCfg/SetBits/ResetBits/ReadPortPin
     uint8_t adc_ch; // ADC_SingleChannelTypeDef channel number (CH59x_adc.h), or PIN_NO_ADC
     uint8_t pwm_ch; // CH_PWMx channel bitmask (CH59x_pwm.h), or PIN_NO_PWM
-    uint8_t tmr_ch; // 0-3 = TMR0-TMR3 (CH59x_timer.h), or PIN_NO_TMR. Only 4
+    uint8_t tmr_ch; // 0-3 = TMR0-TMR3 (resources/project/sdk/api/inc/ch_pwm.h), or PIN_NO_TMR. Only 4
                     // pins in the whole table have this set (A9/A10/A11/B22)
                     // -- see pins.c. Independent of pwm_ch: a pin never has
                     // both (the two peripherals' pin sets don't overlap).
