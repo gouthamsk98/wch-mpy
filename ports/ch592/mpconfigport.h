@@ -17,9 +17,12 @@
 #define MICROPY_HELPER_REPL               (1)
 #define MICROPY_KBD_EXCEPTION             (1)
 // Interactive niceties, off at ROM_LEVEL_MINIMUM but flash-cheap and RAM-free:
-// input() for user-input examples, enumerate() because loops want it.
+// input() for user-input examples, enumerate() because loops want it,
+// min()/max() because examples.md's motor clamping code assumed they
+// existed and hardware-tested false on this exact gap.
 #define MICROPY_PY_BUILTINS_INPUT         (1)
 #define MICROPY_PY_BUILTINS_ENUMERATE     (1)
+#define MICROPY_PY_BUILTINS_MIN_MAX       (1)
 #define MICROPY_ERROR_REPORTING           (MICROPY_ERROR_REPORTING_TERSE)
 #define MICROPY_FLOAT_IMPL                (MICROPY_FLOAT_IMPL_NONE)
 #define MICROPY_LONGINT_IMPL              (MICROPY_LONGINT_IMPL_MPZ)
