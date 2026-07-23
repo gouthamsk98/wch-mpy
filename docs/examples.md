@@ -15,7 +15,9 @@ Copy-paste examples for the Poki board. Companion to the
 > **Build notes:** this firmware has **no floating point** (use integer math —
 > `time.sleep_ms(500)` not `time.sleep(0.5)`), no f-strings (use `%` or `+`),
 > and no `random` module (examples use `time.ticks_us()` for pseudo-randomness).
-> `input()`, `enumerate()`, and `gc` (`gc.mem_free()`) are available.
+> `input()`, `enumerate()`, and `gc` (`gc.mem_free()`) are available. `max()`
+> and `min()` are **not** available (ROM level below `CORE_FEATURES`) — clamp
+> with explicit `if`/`elif` instead.
 
 ## Board aliases
 
@@ -26,10 +28,10 @@ Named pins from the Poki pin map — use these instead of raw pin numbers:
 | `LED`, `STATUS_LED` | A5 | status LED (shared with UART3 TX) |
 | `B1`, `B2` | A8, B23 | push buttons (B1 shares the debug-console RX) |
 | `SERVO1`, `SERVO2` | A13, B4 | PWM-capable |
-| `MOTOR1_A`, `MOTOR1_B` | A9, A11 | A9 shares the debug-console TX |
+| `MOTOR1_A`, `MOTOR1_B` | A9, A11 | PWM-capable (TMR0/TMR2); A9 shares debug-console TX |
 | `MOTOR2_A`, `MOTOR2_B` | B7, B6 | both PWM-capable |
 | `ADC1`, `ADC2` | A12, B0 | ADC-capable connectors |
-| `IR` | A10 | IR receiver |
+| `IR` | A10 | IR receiver; also PWM-capable (TMR1) — using PWM here while reading IR input doesn't make sense; not enforced |
 | `C1`, `C2`, `D1`, `D2` | A6, A7, B13, A4 | general connectors |
 | `SDA`, `SCL` | B14, B15 | hardware `I2C(0)` (100 kHz default, 400 kHz max) |
 | `MISO`, `MOSI` | A15, A14 | SPI pads; MOSI feeds the WS2812 strip |
@@ -215,25 +217,168 @@ data = i2c.readfrom_mem(0x3C, 0x00, 1)     # read 1 byte from register 0
 Errors are Pythonic: no device at the address raises `OSError(19)` (ENODEV);
 a stuck bus raises `OSError(110)` (ETIMEDOUT) within ~50 ms.
 
-## 10. Motor 2 speed ramp ⚠️
+## 10. Motor 1 — bidirectional speed control ⚠️
 
-**Safety: the motor will spin.** Secure the robot/wheels first. Uses MOTOR2
-(both pins PWM-capable). One direction only in this example.
+**Safety: the motor will spin.** Secure the robot/wheels first. Uses
+`MOTOR1_A`/`MOTOR1_B` (A9/A11), driven by the CH592's TMR0/TMR2 hardware —
+two fully **independent** PWM channels, no shared-block frequency
+restriction between them. Pattern: whichever side is driving gets a duty,
+the other side is held at `duty_u16(0)` (steady low) — never both sides
+active at once. Note A9 is shared with the debug console TX, so expect
+console noise while driving it. One-way trade-off: once `MOTOR1_A` has
+been used, the *secondary* UART1 console echo on that pin goes silent for
+the rest of the session (a hardware side effect of how `deinit()` holds
+the pin low — see `machine_pwm.c`'s TMR0 branch) — this doesn't affect the
+USB-serial REPL you're using right now, which is a separate channel.
 
 ```python
 from machine import Pin, PWM
 import time
-fwd = PWM(Pin("MOTOR2_A"), freq=1000, duty_u16=0)
-rev = Pin("MOTOR2_B", Pin.OUT)
-rev.off()                          # keep reverse side low
-for d in range(0, 65536, 4096):    # ramp up
-    fwd.duty_u16(d)
+
+m1_fwd = PWM(Pin("MOTOR1_A"), freq=1000, duty_u16=0)
+m1_rev = PWM(Pin("MOTOR1_B"), freq=1000, duty_u16=0)
+
+def motor1_speed(speed):
+    """speed: -65535 (full reverse) .. 65535 (full forward); 0 = stop."""
+    if speed < -65535:
+        speed = -65535
+    elif speed > 65535:
+        speed = 65535
+    if speed >= 0:
+        m1_rev.duty_u16(0)
+        m1_fwd.duty_u16(speed)
+    else:
+        m1_fwd.duty_u16(0)
+        m1_rev.duty_u16(-speed)
+
+for s in range(0, 65536, 8192):     # ramp forward
+    motor1_speed(s)
     time.sleep_ms(150)
-fwd.duty_u16(0)
-fwd.deinit()
+motor1_speed(0)
+time.sleep_ms(300)
+for s in range(0, 65536, 8192):     # ramp reverse
+    motor1_speed(-s)
+    time.sleep_ms(150)
+motor1_speed(0)
+
+m1_fwd.deinit()
+m1_rev.deinit()
 ```
-(MOTOR1 has no PWM — on/off only via `Pin("MOTOR1_A")`; note A9 is shared
-with the debug console TX, so expect console noise while driving it.)
+
+## 10b. Motor 2 — bidirectional speed control ⚠️
+
+Same pattern on `MOTOR2_A`/`MOTOR2_B` (B7/B6), the CH592's PWMX block. Unlike
+Motor1, these two channels **share one clock** — that's fine here since both
+are constructed at the same `freq=1000`; requesting *different* frequencies
+on `m2_fwd` and `m2_rev` at the same time would raise `ValueError` (see the
+[servo example](#9-servo-sweep) for the shared-frequency rule).
+
+```python
+from machine import Pin, PWM
+import time
+
+m2_fwd = PWM(Pin("MOTOR2_A"), freq=1000, duty_u16=0)
+m2_rev = PWM(Pin("MOTOR2_B"), freq=1000, duty_u16=0)
+
+def motor2_speed(speed):
+    """speed: -65535 (full reverse) .. 65535 (full forward); 0 = stop."""
+    if speed < -65535:
+        speed = -65535
+    elif speed > 65535:
+        speed = 65535
+    if speed >= 0:
+        m2_rev.duty_u16(0)
+        m2_fwd.duty_u16(speed)
+    else:
+        m2_fwd.duty_u16(0)
+        m2_rev.duty_u16(-speed)
+
+for s in range(0, 65536, 8192):     # ramp forward
+    motor2_speed(s)
+    time.sleep_ms(150)
+motor2_speed(0)
+time.sleep_ms(300)
+for s in range(0, 65536, 8192):     # ramp reverse
+    motor2_speed(-s)
+    time.sleep_ms(150)
+motor2_speed(0)
+
+m2_fwd.deinit()
+m2_rev.deinit()
+```
+
+## 10c. Both motors — two-wheel differential-drive project ⚠️
+
+**Safety: the robot will move.** Give it clear space on the floor. Combines
+10 and 10b into forward/backward/turn/stop for a simple two-wheel rover —
+Motor1 (independent TMR channels) as the left wheel, Motor2 (shared-block
+PWMX channels, both at the same `freq`) as the right wheel; the two motors
+never interact since they're on entirely different hardware peripherals.
+
+```python
+from machine import Pin, PWM
+import time
+
+FREQ = 1000
+left_fwd  = PWM(Pin("MOTOR1_A"), freq=FREQ, duty_u16=0)   # left wheel  (TMR0)
+left_rev  = PWM(Pin("MOTOR1_B"), freq=FREQ, duty_u16=0)   # left wheel  (TMR2)
+right_fwd = PWM(Pin("MOTOR2_A"), freq=FREQ, duty_u16=0)   # right wheel (PWMX)
+right_rev = PWM(Pin("MOTOR2_B"), freq=FREQ, duty_u16=0)   # right wheel (PWMX, same block as right_fwd)
+
+def _drive(fwd_pwm, rev_pwm, speed):
+    if speed < -65535:
+        speed = -65535
+    elif speed > 65535:
+        speed = 65535
+    if speed >= 0:
+        rev_pwm.duty_u16(0)
+        fwd_pwm.duty_u16(speed)
+    else:
+        fwd_pwm.duty_u16(0)
+        rev_pwm.duty_u16(-speed)
+
+def left(speed):
+    _drive(left_fwd, left_rev, speed)
+
+def right(speed):
+    _drive(right_fwd, right_rev, speed)
+
+def forward(speed=32768):
+    left(speed)
+    right(speed)
+
+def backward(speed=32768):
+    left(-speed)
+    right(-speed)
+
+def turn_left(speed=32768):    # spin in place
+    left(-speed)
+    right(speed)
+
+def turn_right(speed=32768):   # spin in place
+    left(speed)
+    right(-speed)
+
+def stop():
+    left(0)
+    right(0)
+
+# demo sequence
+forward(30000)
+time.sleep_ms(800)
+stop()
+time.sleep_ms(300)
+turn_right(30000)
+time.sleep_ms(500)
+stop()
+time.sleep_ms(300)
+backward(30000)
+time.sleep_ms(800)
+stop()
+
+for p in (left_fwd, left_rev, right_fwd, right_rev):
+    p.deinit()
+```
 
 ## 11. IR receiver raw level
 
